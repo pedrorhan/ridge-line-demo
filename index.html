@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <title>Sırt Hattı • MTB</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css?v=57" />
+    <script type="importmap">
+      { "imports": {
+        "./src/regions.js": "./src/regions.js?v=46",
+        "./src/ground.js": "./src/ground.js?v=48",
+        "./src/career.js": "./src/career.js?v=46",
+        "./src/kit.js": "./src/kit.js?v=56",
+        "./src/dropbar.js": "./src/dropbar.js?v=52",
+        "three": "./vendor/three.module.min.js",
+        "./src/climate.js": "./src/climate.js?v=46",
+        "./src/ranges.js": "./src/ranges.js?v=46",
+        "./src/landmarks.js": "./src/landmarks.js?v=46",
+        "./src/babadag.js": "./src/babadag.js?v=46",
+        "./src/scrub.js": "./src/scrub.js?v=46",
+        "./src/nature.js": "./src/nature.js?v=46",
+        "./src/weather.js": "./src/weather.js?v=46",
+        "./src/audio.js": "./src/audio.js?v=55",
+        "./src/support.js": "./src/support.js?v=46",
+        "./src/athlete.js": "./src/athlete.js?v=53",
+        "./src/race.js": "./src/race.js?v=46",
+        "./src/replay.js": "./src/replay.js?v=48",
+        "./src/lens.js": "./src/lens.js?v=46",
+        "./src/course.js": "./src/course.js?v=46",
+        "./src/scene.js": "./src/scene.js?v=58",
+        "./src/bike.js": "./src/bike.js?v=58",
+        "./src/contact.js": "./src/contact.js?v=46",
+        "./src/equipment.js": "./src/equipment.js?v=52",
+        "./src/prints.js": "./src/prints.js?v=46",
+        "./src/land.js": "./src/land.js?v=46",
+        "./src/basin.js": "./src/basin.js?v=46",
+        "./src/ridge.js": "./src/ridge.js?v=46",
+        "./src/surface.js": "./src/surface.js?v=54",
+        "./src/forks.js": "./src/forks.js?v=46",
+        "./src/trail.js": "./src/trail.js?v=56"
+      } }
+    </script>
+  </head>
+  <body data-state="menu">
+    <canvas id="view"></canvas>
+    <svg style="display: none" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></symbol>
+      <symbol id="gear" viewBox="0 0 24 24">
+        <path
+          d="m10 2-.6 2.3-2 .96L5 4.6 2.8 8.3l1.8 1.9v3.6l-1.8 1.9L5 19.4l2.4-.66 2 .96L10 22h4l.6-2.3 2-.96 2.4.66 2.2-3.7-1.8-1.9v-3.6l1.8-1.9L19 4.6l-2.4.66-2-.96L14 2Z"
+        />
+        <circle cx="12" cy="12" r="3.4" />
+      </symbol>
+      <symbol id="speaker" viewBox="0 0 24 24">
+        <path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14" />
+      </symbol>
+      <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6-6 6" /></symbol>
+      <symbol id="full" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" /></symbol>
+      <symbol id="flag" viewBox="0 0 24 24"><path d="M5 22V3q4-2 8 0t8 0v11q-4 2-8 0t-8 0" /></symbol>
+      <symbol id="reset" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6" /></symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14" /></symbol>
+    </svg>
+    <header>
+      <div id="brand">
+        <svg viewBox="0 0 62 42">
+          <path fill="#ff651c" d="M0 39 26 1l8 12-5 7-3-5L10 39Z" />
+          <path fill="white" d="M16 39 39 5l23 34H49L39 22 28 39Z" /></svg
+        >SIRT HATTI
+      </div>
+      <div id="stats">
+        <strong id="speed"></strong> km/sa <span id="meters"></span>
+        <div id="track"><div></div></div>
+        <div id="timing"><span></span><b></b></div>
+        <div id="objective" hidden></div>
+        <div id="fps">— FPS</div>
+      </div>
+      <nav aria-label="Oyun araçları">
+        <button id="help" title="Kontroller" aria-label="Kontroller">
+          <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M9 15h6"/></svg>
+          <span>Kontroller</span>
+        </button>
+        <button id="restart" title="Yeniden başlat (R)">
+          <svg><use href="#reset" /></svg>
+        </button>
+        <button id="audio" title="Sesi kapat">
+          <svg><use href="#speaker" /></svg>
+        </button>
+        <button id="expand" title="Tam ekran">
+          <svg><use href="#full" /></svg>
+        </button>
+        <button id="settings" title="Ayarlar">
+          <svg><use href="#gear" /></svg>
+        </button>
+        <button id="stop" title="Duraklat (Esc)">
+          <svg><use href="#pause" /></svg>
+        </button>
+      </nav>
+    </header>
+    <div id="modes">
+      <button id="tour" aria-haspopup="dialog">Parkurlar</button><button id="career" aria-haspopup="dialog">Kariyer</button><button id="endless"><span>∞</span> Sonsuz</button>
+    </div>
+    <div id="warning" role="img"></div>
+    <section id="menu">
+      <div id="selection" aria-live="polite">
+        <div class="eyebrow" id="stage"></div>
+        <h1></h1>
+        <div class="routeDetails">
+          <div id="info"></div>
+          <button id="scores" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24"><path d="M7 4h10v6a5 5 0 0 1-10 0ZM7 6H3q0 7 5 7m9-7h4q0 7-5 7m-4 2v5m-4 0h8"/></svg>Rekorlarım
+          </button>
+        </div>
+        <div id="coordinates"></div>
+      </div>
+      <div id="rideSetup">
+        <div class="routeSwitch" role="group" aria-label="Parkur seçimi">
+          <button id="prevRoute" aria-label="Önceki parkur" title="Önceki parkur (←)"><svg class="back"><use href="#arrow"/></svg></button>
+          <button id="browse" aria-haspopup="dialog" title="Parkur haritasını aç">
+            <img id="postcard" alt=""/>
+            <span><strong>Haritayı aç</strong><canvas id="miniRoute" width="360" height="90"></canvas></span>
+          </button>
+          <button id="nextRoute" aria-label="Sonraki parkur" title="Sonraki parkur (→)"><svg><use href="#arrow"/></svg></button>
+        </div>
+        <div id="bikeSetup">
+          <label>Bisiklet<select id="quickBike"></select></label>
+          <label>Gidon<select id="quickBar"></select></label>
+          <button id="workshop" title="Atölye" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24"><path d="M20 6a6 6 0 0 1-7 8l-7 7a2.1 2.1 0 0 1-3-3l7-7a6 6 0 0 1 8-7l-4 4 2 2Z"/></svg>Atölye
+          </button>
+        </div>
+    <div id="climate">
+      <label>Mevsim<select id="season"><option>İlkbahar</option><option>Yaz</option><option>Sonbahar</option><option>Kış</option></select></label>
+      <label id="autumn" hidden>Yağış<select id="rain"><option>Yağmurlu</option><option>Kuru</option></select></label>
+      <label>Vakit<select id="period"><option>Sabah</option><option>Öğle</option><option>İkindi–Akşam</option><option>Gece</option></select></label>
+      <button id="shuffle" title="Rastgele atmosfer" aria-label="Rastgele atmosfer"><svg viewBox="0 0 24 24"><path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-1 4-3m4-6c1-2 2-3 4-3h3m-3-3 3 3-3 3"/></svg></button>
+    </div>
+        <button class="primary" id="start">Sürüşe başla <svg><path d="m4 5 7 7-7 7m9-14 7 7-7 7" /></svg></button>
+      </div>
+      <span id="setupAlert" role="status"></span>
+    </section>
+    <div id="touch">
+      <div>
+        <button data-key="left" aria-label="Sol">
+          <svg class="back"><use href="#arrow" /></svg></button
+        ><button data-key="right" aria-label="Sağ">
+          <svg><use href="#arrow" /></svg>
+        </button>
+      </div>
+      <div><button data-key="brake">Fren</button><button data-key="gas">Gaz</button></div>
+    </div>
+    <dialog id="atlas" aria-labelledby="atlasTitle">
+      <div class="atlasBar">
+        <strong id="atlasTitle">Parkur seç</strong>
+        <button id="closeAtlas" aria-label="Kapat">×</button>
+      </div>
+      <div class="atlasGrid">
+        <div id="itinerary" aria-label="Tüm parkurlar"></div>
+        <section id="overview">
+          <div id="vista">
+            <img alt="" id="hero" />
+            <div><div class="eyebrow" id="district"></div><h2 id="summit"></h2><div id="facts"></div></div>
+          </div>
+          <div id="mapSheet">
+            <div class="mapLabel"><b>Rota izdüşümü</b><span>Virajlar genişletildi</span></div>
+            <canvas id="plan" width="1320" height="250"></canvas>
+            <div class="mapLabel"><b>Yükseklik profili</b><span id="drop"></span></div>
+            <canvas id="profile" width="1320" height="105"></canvas>
+          </div>
+          <div id="atlasFooter">
+            <span id="geoPoint"></span>
+            <button id="confirmRoute" class="secondary">Menüde seç</button>
+            <button id="rideRoute" class="primary">Sürüşe başla <svg><use href="#arrow"/></svg></button>
+          </div>
+        </section>
+      </div>
+    </dialog>
+    <dialog id="panel">
+      <form method="dialog"><button class="close" aria-label="Kapat">×</button></form>
+      <div id="journey" hidden>
+        <div class="eyebrow">SIRT HATTI · KARİYER</div>
+        <h2>Dağ turu</h2>
+        <p>Finişe ulaşınca sıradaki etap açılır. Görev için aynı sürüşte hedefi de tamamla.</p>
+        <div class="careerProgress"><div><strong id="careerCount"></strong><progress id="careerMeter"></progress></div><button class="primary" id="continueTour"></button></div>
+        <div id="achievements"></div><div id="missions"></div>
+      </div>
+      <div id="garage" hidden>
+        <section id="studio">
+          <div class="studioTitle"><span>SIRT HATTI</span><h2>Atölye</h2></div>
+          <div id="bikeModels" role="group" aria-label="Bisiklet modeli"></div>
+          <div id="barTypes" role="group" aria-label="Gidon biçimi"></div>
+          <canvas id="showBike" tabindex="0" aria-label="Bisikleti sürükleyerek veya sağ ve sol oklarla döndür"></canvas>
+          <div class="studioTools"><button id="whole">Bisiklet</button><button id="detail">Yakın plan</button></div>
+          <div id="handling" aria-live="polite"></div>
+          <div id="spinHint">↔ &nbsp; Döndürmek için sürükle</div>
+        </section>
+        <section id="buildKit">
+          <h3>Parça renkleri</h3>
+          <div id="parts"></div>
+          <div id="kitHint" role="status"></div>
+          <h3>Ekipman</h3>
+          <div id="upgrades"></div>
+          <div class="kitFooter"><span id="kitStatus">Seçimler otomatik kaydedilir.</span><button id="kitUndo" disabled>Geri al</button><button id="kitDone">Bitti</button></div>
+        </section>
+      </div>
+      <div id="records">
+        <div class="eyebrow"></div>
+        <h2>Rekorlarım</h2>
+        <div id="seasons" role="group" aria-label="Yarışılacak mevsim"></div>
+        <p id="overall"></p>
+        <div id="modelRecords"></div>
+        <div id="targets"></div>
+        <p id="guide"></p>
+        <button class="primary" id="challenge">Sürüşe başla</button>
+      </div>
+      <div id="prefs">
+        <h2>Ayarlar</h2>
+        <label
+          >Grafik kalitesi<select id="quality">
+            <option value="2">Yüksek</option>
+            <option value="1">Orta</option>
+            <option value="0">Düşük</option>
+          </select></label
+        >
+        <label>Ses düzeyi<input type="range" id="volume" min="0" max="100" /></label>
+        <label
+          >Görüş açısı<select id="angle">
+            <option value="0">Balıkgözü</option>
+            <option value="-5">Geniş</option>
+            <option value="-10">Standart</option>
+          </select></label
+        >
+        <label>Gidon hassasiyeti<input type="range" id="sensitivity" min="50" max="150" /></label>
+        <label>FPS göstergesi<input type="checkbox" id="showFps" /></label>
+        <label>Kamera salınımı<input type="checkbox" id="shake" /></label>
+        <label>Hayalet sürücü (G)<input type="checkbox" id="ghost" /></label>
+        <label>Otomatik pedal<input type="checkbox" id="auto" /></label>
+        <div class="settingsActions"><button class="secondary" id="how">Kontroller</button><button class="primary" id="settingsDone">Bitti</button></div>
+        <a href="https://github.com/pedrorhan/ridge-line-demo" target="_top">GitHub’da demoyu aç</a>
+      </div>
+      <div id="instructions">
+        <h2>Kontroller</h2>
+        <div class="touch-help">
+          <p>
+            Sol başparmağınla yön ver. Sağ başparmağınla gazı ve freni kontrol et. Parmağını kaldırmadan
+            komşu tuşa kaydırabilirsin.
+          </p>
+          <p>Üstteki <b>↻</b> yeniden başlatır, <b>Ⅱ</b> mola verir.</p>
+        </div>
+        <div class="keyboard-help">
+          <div class="keys">
+            <div><kbd>W / ↑</kbd>Pedal çevir</div><div><kbd>A D / ← →</kbd>Yön ver</div>
+            <div><kbd>S / ↓</kbd>Arka fren</div><div><kbd>Boşluk</kbd>Ön fren</div>
+            <div><kbd>J</kbd>Geriye yaslan</div><div><kbd>L</kbd>Öne yaslan</div>
+            <div><kbd>K</kbd>Sıçra</div><div><kbd>G</kbd>Hayaleti aç / kapat</div>
+            <div><kbd>R</kbd>Yeniden başlat</div><div><kbd>Esc</kbd>Duraklat / devam et</div>
+          </div>
+          <details><summary>İniş, viraj ve kestirmeler</summary>
+            <p>Virajdan önce frenle. İki freni birlikte kullanabilirsin. Hızlı virajda S ile arka tekeri kaydır. Freni bırakıp ters yöne hafifçe dokunarak toparla.</p>
+            <p>Hızlandığında J ile ön tekeri kaldır. K tuşunu basılı tutup bırakarak daha yükseğe sıçra. Havada J ve L ile bisikleti iniş eğimine paralel tut.</p>
+            <p>Gidondaki GPS yaklaşık 95 m ileriyi gösterir. Beyaz ok konumunu, yeşil çizgi ana parkuru, turuncu çizgi kestirmeyi gösterir. Köprü, sıçrama ve finiş haritada işaretlidir.</p>
+            <p>Yeşil daire geniş yolu, turuncu baklava kestirmeyi gösterir. Çizgili kazıklar arasında hızını koru ve düz atla.</p>
+            <p>Açık taneler çakıl, koyu kahverengi çamur, kırık gri yüzey gevşek kayadır. Islak taş koyu mavi parlar. Kışın açık mavi buzda fren mesafesi uzar.</p>
+          </details>
+        </div>
+        <details><summary>Sürüş işaretleri</summary><div id="signs"></div></details>
+        <details id="geography" hidden>
+          <summary>Harita kaynağı</summary>
+          <p>Arazi ve su sınırları Copernicus GLO-30 verisinden üretildi. Bisiklet parkuru kurgusaldır.</p>
+          <small lang="en">produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.</small>
+        </details>
+        <button class="primary" id="got">Anladım</button>
+      </div>
+      <div id="result">
+        <div class="eyebrow" id="summary"></div>
+        <h2></h2>
+        <p></p>
+        <div id="runKit"></div>
+        <div id="performance"></div>
+        <button class="primary" id="again"></button
+        >
+        <button class="secondary" id="retry">Aynı etapta tekrar yarış</button>
+        <div id="clips"><button id="watch">▶ Son 5 saniye</button><button id="jump">▶ Sıçrama</button></div>
+        <button class="secondary" id="pauseSettings">Ayarlar</button>
+        <button class="secondary" id="home">Parkurlara dön</button>
+      </div>
+    </dialog>
+    <div id="cinema" hidden>
+      <div id="takeName" class="eyebrow">Sinematik tekrar</div>
+      <div id="filmKeys"><kbd>Boşluk</kbd> Oynat / duraklat <kbd>C</kbd> Kamera <kbd>V</kbd> Hız</div>
+      <div id="transport">
+        <input type="range" id="seek" min="0" step="0.001" aria-label="Tekrarda konum">
+        <button id="play">Duraklat</button>
+        <span id="elapsed"></span>
+        <button id="camera" aria-keyshortcuts="C">Takip</button>
+        <button id="rate">0,7×</button>
+        <button id="leave">Çık · Esc</button>
+      </div>
+    </div>
+    <div id="loading">Dağ sırtı hazırlanıyor…</div>
+    <script type="module" src="src/game.js?v=58"></script>
+  </body>
+</html>
