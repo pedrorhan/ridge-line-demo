@@ -1,3 +1,4 @@
+import { turnAhead } from './lines.js'
 // Local strip map. Keep the vertical distance scale fixed, exaggerate the
 // lateral axis so the two lines at a fork stay legible on the small display.
 export function navigation(canvas) {
@@ -15,8 +16,9 @@ export function navigation(canvas) {
     if (row?.s === s) return row
     const split = route.section(s).split
     const x = route.x(s)
-    const jump = split && (split.ramp === 0 || (split.roller > .33 && Math.abs(split.crest) < .6 && split.crest <= 0))
-    const icon = s === route.end ? 'finish' : route.bridge(s) === 0 ? 'bridge' : jump ? 'jump' : ''
+    const jump = split?.ramp === 0
+    const roller = split?.roller > .33 && split.crest > -1 && split.crest <= 0
+    const icon = s === route.end ? 'finish' : route.bridge(s) === 0 ? 'bridge' : jump ? 'jump' : roller ? 'roller' : ''
     row = { s, x, cut: split?.cut ?? x, split: split?.sep > 0.15, icon }
     samples[s % 128] = row
     return row
@@ -38,6 +40,10 @@ export function navigation(canvas) {
     if (icon === 'bridge') {
       for (const x of [-9,9]) { c.moveTo(x,-10); c.lineTo(x,10) }
       for (const y of [-7,0,7]) { c.moveTo(-9,y); c.lineTo(9,y) }
+    } else if (icon === 'roller') {
+      c.moveTo(-12,6)
+      c.bezierCurveTo(-6,6,-7,-7,0,-7)
+      c.bezierCurveTo(7,-7,6,6,12,6)
     } else if (icon === 'jump') {
       c.moveTo(-12,8); c.lineTo(-4,8); c.lineTo(5,-5)
       c.moveTo(-2,-6); c.lineTo(6,-7); c.lineTo(7,0)
@@ -103,7 +109,7 @@ export function navigation(canvas) {
     line(true,false)
     for(let i=first;i<=end;i++) {
       const row=sample(i)
-      if(row.icon) marker(row.icon,X(row.icon==='jump'?row.cut:row.x),Y(i))
+      if(row.icon) marker(row.icon,X(row.icon==='jump'||row.icon==='roller'?row.cut:row.x),Y(i))
     }
     c.fillStyle='#06142088'
     c.fillRect(0,202,320,54)
@@ -116,6 +122,29 @@ export function navigation(canvas) {
     c.fillStyle=night?'#cbeeff':'#fff'
     c.fill()
     c.restore()
+    // Keep direction legible even when a surface warning owns the HUD.
+    const bend = turnAhead(t,r)
+    function turnIcon(turn,follow) {
+      c.save()
+      c.translate(bend.side>0 ? 282 : 38,follow ? 160 : 215)
+      const size = follow ? .72 : 1
+      c.scale(turn.side*size,size)
+      c.beginPath()
+      c.moveTo(-18,18)
+      c.lineTo(-18,0)
+      c.quadraticCurveTo(-18,-13,-4,-13)
+      c.lineTo(18,-13)
+      c.moveTo(6,-25)
+      c.lineTo(18,-13)
+      c.lineTo(6,-1)
+      stroke('#071721',16)
+      stroke(turn.brake ? '#ff805a' : follow ? '#fff2cb' : '#ffc468',9)
+      c.restore()
+    }
+    if (bend) {
+      turnIcon(bend,false)
+      if (bend.next) turnIcon(bend.next,true)
+    }
     c.fillStyle=glass
     c.fillRect(0,0,320,256)
     return true

@@ -1,3 +1,5 @@
+import { precipitation, settle } from './storm.js'
+import { groundContact } from './feedback.js'
 import { setup } from './kit.js'
 import { soil, soils, tyreDirt } from './ground.js'
 import { forks, lane, profile, canyonDepth, canyonWall } from './forks.js'
@@ -162,12 +164,17 @@ export function rider(season = 1, rainy = true, kit) {
     rebound: 0,
     terrainPitch: 0,
     camber: 0,
-    frontDirt: 0, rearDirt: 0,
-    bump: 0, dirt: 0, grit: 0, soil: 0, frontSoil: 0, rearSoil: 0,
+    frontDirt: 0, rearDirt: 0, frontOff: false, rearOff: false,
+    bump: 0, dirt: 0, handDirt: 0, grit: 0, soil: 0, frontSoil: 0, rearSoil: 0,
     flight: null,
     lightning: -60,
     intensity: season === 2 ? (rainy ? autumnRain : 0) : season === 1 ? 0 : 0.52,
     rainDelay: 0,
+    weatherWear: 0,
+    filmWater: season===2 && rainy ? autumnRain : 0,
+    pools: season===2 && rainy ? .38 : 0,
+    moisture: season===2 && rainy ? .56 : 0,
+    snowpack: season===3 ? .52 : 0,
     wet: season === 2 && rainy ? autumnRain : 0,
     gust: 0,
     windTravel: 0,
@@ -370,6 +377,7 @@ export function advance(r, t, dt, turn, gas, rear, sensitivity, front = false, b
   const bike = r.bike
   if (r.fall) {
     r.fall += dt
+    settle(r,t.season,dt)
     const a = r.flight
     if (!r.body) {
       r.body = {...a, point:{}, y:a.y+.98, vx:a.vx+r.dir*1.35, vs:a.vs*.79,
@@ -396,7 +404,8 @@ export function advance(r, t, dt, turn, gas, rear, sensitivity, front = false, b
     snow = season === 3
   const phase = r.time * 0.31 + s * 0.012 + t.i * 1.8
   if (season !== 2) r.intensity = season === 1 ? 0 : smooth(0.54 + 0.38 * sin(phase) + 0.18 * sin(phase * 2.38 + 0.63))
-  if (rain && sin(phase) > .98 && r.time > 6 && r.time - r.lightning > 29) r.lightning = r.time
+  settle(r,season,dt)
+  if (rain && sin(phase) > .98 && precipitation(r,season)>.48 && r.time > 6 && r.time - r.lightning > 29) r.lightning = r.time
   const wind = spring
     ? exposure * (0.62 + 0.5 * r.intensity) +
       smooth(s / 15) * (0.83 - 0.63 * pinch) * r.intensity * sin(0.77 * r.time + 0.029 * s)
@@ -434,17 +443,28 @@ export function advance(r, t, dt, turn, gas, rear, sensitivity, front = false, b
   const aSoil = soils[aType], bSoil = soils[bType]
   const frontGrip = Math.min(baseGrip,aSoil[0]), rearGrip = Math.min(baseGrip,bSoil[0])
   const surface = .6*frontGrip+.4*rearGrip
-  if (!r.air && r.v > 0) {
-    if (r.pitch >= -.15 && nose.excess <= 0)
-      r.frontDirt = tyreDirt(t, s+.64*dsAxis, aType, dt*r.v, r.frontDirt, r.wet)
-    if (r.pitch <= .15 && tail.excess <= 0)
-      r.rearDirt = tyreDirt(t, s-.54*dsAxis, bType, dt*r.v, r.rearDirt, r.wet)
-  }
-  r.frontSoil = aType
-  r.rearSoil = bType
+  // The broader pitch tolerance above belongs to the handling model.
+  // Only a touching tyre transfers dirt, leaves a print or sounds the terrain.
+  r.frontOff = nose.excess > 0
+  r.rearOff = tail.excess > 0
+  const frontDown = groundContact(r,false,t,s+.64*dsAxis)
+  const rearDown = groundContact(r,true,t,s-.54*dsAxis)
+  if (frontDown) r.frontDirt = tyreDirt(t,s+.64*dsAxis,aType,dt*r.v,r.frontDirt,r.wet)
+  if (rearDown) r.rearDirt = tyreDirt(t,s-.54*dsAxis,bType,dt*r.v,r.rearDirt,r.wet)
+  r.frontSoil = frontDown ? aType : 0
+  r.rearSoil = rearDown ? bType : 0
   r.soil = aType || bType
   r.grit = (aSoil[2]+bSoil[2])*.5
-  r.dirt = clamp(r.dirt + dt*r.v*(r.soil===2?.075:r.soil===4?-.038:-.00045),0,1)
+  if (frontDown || rearDown) {
+    // Both wheels can spatter the frame. Only spray from the front reaches
+    // the hands, with a lighter deposit than on the down tube.
+    if (frontDown) {
+      const deposit = aType===2 ? .022 : aType===4 ? -.018 : -.0003
+      r.handDirt = clamp(r.handDirt + dt*r.v*deposit,0,.72)
+    }
+    const contact = r.frontSoil || r.rearSoil
+    r.dirt = clamp(r.dirt + dt*r.v*(contact===2 ? .075 : contact===4 ? -.038 : -.00045),0,1)
+  }
   nose.height -= aSoil[3]
   tail.height -= bSoil[3]
   const height = 0.46 * nose.height + 0.54 * tail.height

@@ -1,3 +1,4 @@
+import { biome } from './biome.js'
 import * as T from 'three'
 import { random } from './trail.js'
 import { crown } from './surface.js'
@@ -28,6 +29,7 @@ export function encounters(t, night, wild) {
 // A small failure of the outer shoulder. The stones leave the trail
 // outwards and shed speed on first impact with the fractured lip.
 export function rockfall(world, t) {
+  const profile = biome(t.i)
   const rng = random(734)
   const geometry = new T.DodecahedronGeometry(1, 0)
   const material = new T.MeshStandardMaterial({ roughness: 0.96, flatShading: true })
@@ -42,7 +44,7 @@ export function rockfall(world, t) {
   const seeds = Array.from({ length: n }, (_, i) => {
     stones.setColorAt(
       i,
-      new T.Color(t.i === 1 ? 0xc5ac90 : 0x995e39).multiplyScalar(0.52 + 0.65 * rng()),
+      new T.Color(profile.stone).multiplyScalar(0.52 + 0.65 * rng()),
     )
     return {
       offset: 1.25 * (rng() - 0.5),
@@ -81,7 +83,7 @@ export function rockfall(world, t) {
       const lift = .037*Math.abs(Math.sin(rolling*18))
       const size =
         p.size * T.MathUtils.smoothstep(a, 0, 0.09) * (1 - T.MathUtils.smoothstep(a, 1.15, 1.64))
-      dummy.scale.set(size, size * 0.72, size * 1.24)
+      dummy.scale.set(size, size * .72 * profile.thickness, size * 1.24)
       dummy.rotation.set(p.spin * a, p.offset * 4, e.side * (-p.spin * a))
       dummy.position.set(
         t.x(along) + e.side * (width*u + p.speed*b),

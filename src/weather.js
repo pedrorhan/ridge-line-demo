@@ -1,3 +1,5 @@
+import { drift, windSpeed } from './wind.js'
+import { precipitation } from './storm.js'
 import * as T from 'three'
 import { random } from './trail.js'
 
@@ -18,6 +20,7 @@ export function weather(world, season, night, lamp) {
   const seeds = Float32Array.from({ length: count * 3 }, () => rng())
   const geometry = new T.BufferGeometry()
   geometry.setAttribute('position', positions)
+  geometry.setAttribute('flakeSeed', new T.BufferAttribute(seeds,3))
   const mat = new T.PointsMaterial({
     color: 0xe4efff,
     size: 0.029,
@@ -26,6 +29,10 @@ export function weather(world, season, night, lamp) {
     opacity: night ? 0.38 : 0.61,
   })
   mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = 'attribute vec3 flakeSeed;\n' + shader.vertexShader.replace(
+      '#include <logdepthbuf_vertex>',
+      'gl_PointSize *= .65 + .88 * flakeSeed.z;\n#include <logdepthbuf_vertex>',
+    )
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `
@@ -38,18 +45,19 @@ export function weather(world, season, night, lamp) {
   world.add(flakes)
   const wrap = (x, n) => x - n * Math.floor(x / n)
   return (r, y, q) => {
-    const drift = r.windTravel * 0.5
+    const travel = drift(r,season)
 
     geometry.setDrawRange(0, Math.floor(count * (0.17 + 0.83 * r.intensity) * [0.21, 0.58, 1][q]))
     const t = r.time + r.fall
     for (let i = 0; i < geometry.drawRange.count; i++) {
-      const phase = seeds[i * 3] * 12
-      const x = seeds[i * 3 + 1] * 16 + drift + t * 0.84 + Math.sin(phase + t * 1.8) * 0.46
+      const seed = seeds[i * 3]
+      const phase = seed * 12
+      const x = seeds[i * 3 + 1] * 16 + travel + Math.sin(phase + t * (1.2+seed)) * .36
       const z = seeds[i * 3 + 2] * 22 + t * 0.28
       positions.setXYZ(
         i,
         r.x + wrap(x - r.x, 16) - 8,
-        y + wrap(phase - t * 1.36 - y, 10) - 3,
+        y + wrap(phase - t * (.81 + .98*seeds[i*3+1]) - y, 10) - 3,
         -r.s - wrap(z - r.s, 22) - 0.9,
       )
     }
@@ -71,6 +79,7 @@ function rainfall(world, night, lamp) {
   const uniforms = {
     time: { value: 0 },
     velocity: { value: new T.Vector3() },
+    weatherFlow: { value: new T.Vector3() },
     origin: { value: new T.Vector3() },
     aim: { value: new T.Vector3() },
   }
@@ -83,20 +92,21 @@ function rainfall(world, night, lamp) {
     vertexShader: `
     attribute vec4 seed;
     uniform float time;
-    uniform vec3 origin,aim,velocity;
+    uniform vec3 origin,aim,velocity,weatherFlow;
     varying float visibility;
     varying vec2 streak;
     void main(){
       vec3 box=vec3(24.,18.,26.);
-      vec3 wind=vec3(1.15+.45*seed.z,-7.4-3.1*seed.w,.26);
-      vec3 delta=mod(seed.xyz*box+wind*time-cameraPosition,box)-vec3(12.,8.,24.);
+      vec3 wind=vec3(.25*(seed.z-.5),-7.4-3.1*seed.w,.26);
+      vec3 delta=mod(seed.xyz*box+wind*time+vec3(weatherFlow.x,0.,0.)-cameraPosition,box)-vec3(12.,8.,24.);
       vec3 p=cameraPosition+delta;
       float d=length(delta);
       float beam=smoothstep(.78,.994,dot(normalize(p-origin),aim));
       float edges=(1.-smoothstep(9.,12.,abs(delta.x)))*(1.-smoothstep(6.,9.,abs(delta.y-1.)));
       visibility=edges*smoothstep(.85,2.8,d)*(1.-smoothstep(9.,23.,d))
         *(.24+.23*seed.w)*${night ? '(.34+.82*beam)' : '.86'};
-      vec3 motion=(wind-velocity)*.019;
+      visibility*=weatherFlow.z;
+      vec3 motion=(wind+vec3(weatherFlow.y,0.,0.)-velocity)*.019;
       vec3 side=normalize(cross(delta,motion)+vec3(.00001));
       p+=motion*position.y+side*position.x*(.005+.0029*d);
       streak=position.xy*2.;
@@ -114,15 +124,19 @@ function rainfall(world, night, lamp) {
   drops.frustumCulled = false
   world.add(drops)
   return (r, q) => {
-    drops.visible = r.intensity > 0
+    const rain = precipitation(r,2)
+    drops.visible = rain > 0
     if (!drops.visible) return
     uniforms.time.value = r.time + r.fall + (r.rainDelay || 0)
-    uniforms.velocity.value.set(r.v * Math.sin(r.heading), r.v * Math.sin(r.terrainPitch), -r.v * Math.cos(r.heading))
+    uniforms.weatherFlow.value.set(drift(r,2),windSpeed(r,2),Math.min(1,.5+.74*rain))
+    const dx = Math.sin(r.heading), ds = Math.cos(r.heading)
+    uniforms.velocity.value.set(r.air?.vx ?? r.v*dx + r.side*ds, r.air?.vy ?? r.v*Math.sin(r.terrainPitch),
+      -(r.air?.vs ?? r.v*ds - r.side*dx))
     if (lamp) {
       uniforms.origin.value.copy(lamp.position)
       uniforms.aim.value.subVectors(lamp.target.position, lamp.position).normalize()
     }
-    geo.instanceCount = [1250, 2670, count][q]
+    geo.instanceCount = Math.ceil([1250, 2670, count][q] * Math.min(1, rain/.85))
   }
 }
 
@@ -211,10 +225,10 @@ function windblown(world, season, night) {
   return (r, y, q) => {
     const time = r.time + r.fall
     const pulse = 0.5 + 0.5 * Math.sin(0.89 * time + 0.7 * Math.sin(time * 0.38))
-    const gust = Math.min(1, Math.abs(r.gust) * 1.8)
-    uniforms.strength.value = season === 0 ? 0.12 + 0.88 * gust : 0.08 + 0.92 * pulse * pulse
+    const gust = Math.min(1, Math.abs(windSpeed(r,season)) * .6)
+    uniforms.strength.value = season === 0 ? 0.12 + 0.88 * gust : 0.08 + 0.92 * gust * (.65+.35*pulse)
     uniforms.time.value = time
-    uniforms.drift.value = season === 0 ? r.windTravel : time * 1.43 - 1.12 * Math.cos(time * 0.89)
+    uniforms.drift.value = drift(r,season)
     uniforms.level.value = y
     geo.instanceCount = [14, 32, count][q]
     mesh.visible = !r.fall && (autumn || uniforms.strength.value > 0.11)

@@ -1,3 +1,5 @@
+import { biome, pocket } from './biome.js'
+import { wornLine } from './lines.js'
 import { profile, canyonDepth, canyonWall } from './forks.js'
 import { ravine, drainage, crown, flank, watershed, depthFactors, depths } from './surface.js'
 import { debris } from './scrub.js'
@@ -132,6 +134,9 @@ function createSlot(rows, amount, assets, mat) {
       idx[at++] = a + cols + 1
       idx[at++] = a + cols
     }
+  g.setAttribute('lineBias', new T.BufferAttribute(
+    new Int8Array((rows+1)*(cols+samples)), 1, true,
+  ).setUsage(T.DynamicDrawUsage))
   g.setIndex(new T.BufferAttribute(idx, 1))
   // The extra index capacity is only populated by cutCanyon at forks.
   g.setDrawRange(0, at)
@@ -155,7 +160,7 @@ function createSlot(rows, amount, assets, mat) {
       const instances = new T.InstancedMesh(
         geo,
         m,
-        group.children.length === 1 ? amount : Math.ceil(amount / 9),
+        group.children.length === 1 ? amount + 3 * Math.ceil(amount / 12) : 3 * Math.ceil(amount / 9),
       )
       instances.castShadow = true
       instances.receiveShadow = true
@@ -163,6 +168,10 @@ function createSlot(rows, amount, assets, mat) {
       instances.frustumCulled = true
       group.add(instances)
     }
+  // Vertices and instance matrices already use world coordinates. Only
+  // the buffers change when the slot is recycled, never the local TRS.
+  group.matrixAutoUpdate = false
+  for (const child of group.children) child.matrixAutoUpdate = false
   surface.frustumCulled = false
   group.visible = false
   return { group, g, amount, rows, cols, active: new Uint8Array(rows + 1), canyonAt: new Uint32Array(rows) }
@@ -191,6 +200,7 @@ function* fill(slot, t, id) {
       y = beyond
         ? t.y(t.end) - 0.036 * beyond - runout * Math.min(1.6, runout * 0.021)
         : t.y(s) - ravine(t, s)
+    const bias = split || deck ? 0 : wornLine(t,s,w)
     const broad = drainage(s * 0.016 + 7) * 0.64 + drainage(s * 0.033 - 8) * 0.36
     const west = watershed(s, -1, broad), east = watershed(s, 1, broad)
     if (split) {
@@ -255,10 +265,12 @@ function* fill(slot, t, id) {
       const i = j * cols + k
       p.setXYZ(i, x + dx, y + dy, -s)
       uv.setXY(i, textureU, loose)
+      g.attributes.lineBias.setX(i, bias)
     }
     if (j % 8 === 7) yield
   }
   // Central differences avoid the alternating flat triangle highlights on the cliffs.
+  const faceSpan = Math.max(1,Math.round(3.2*rows/length))
   const across = new T.Vector3(),
     along = new T.Vector3(),
     tmp = new T.Vector3()
@@ -269,12 +281,24 @@ function* fill(slot, t, id) {
       along
         .fromBufferAttribute(p, j === rows ? i : i + cols)
         .sub(tmp.fromBufferAttribute(p, j ? i - cols : i))
+      // Far below the rideable lip, a one-row normal amplifies tiny
+      // changes in the crest into long vertical bands. Measure a wider
+      // tangent only in the apron and taper it at streaming boundaries.
+      const depth = abs(k - (cols-1)/2) - half - 1
+      if (depth >= 6 && j > 1 && j < rows-1) {
+        const reach = Math.min(j,rows-j,faceSpan)
+        const weight = .91 * T.MathUtils.smoothstep(depths[depth],2,11)
+        along.multiplyScalar(1-weight)
+        along.addScaledVector(tmp.fromBufferAttribute(p,i+cols*reach),weight/reach)
+        along.addScaledVector(tmp.fromBufferAttribute(p,i-cols*reach),-weight/reach)
+      }
       across.cross(along).normalize()
       normal.setXYZ(i, across.x, across.y, across.z)
     }
     if (j % 14 === 13) yield
   }
   cutCanyon(slot, t, start)
+  g.attributes.lineBias.needsUpdate = true
   p.needsUpdate = uv.needsUpdate = normal.needsUpdate = true
   if (!amount) return
   const r = random(id * 1827 + 665),
@@ -299,6 +323,10 @@ function* fill(slot, t, id) {
       .addScaledVector(anchor.fromBufferAttribute(p, i + 1), upper ? 1 - z : x)
       .addScaledVector(edge.fromBufferAttribute(p, i + cols), upper ? 1 - x : z)
   }
+  // Independent seed keeps the existing trail gravel positions stable.
+  const patch = random(id * 7919 + 163)
+  const region = biome(t.i)
+  let tufts = 0, blocks = amount
   for (let j = 0; j < amount; j++) {
     const s = start + r() * length,
       side = r() > 0.5 ? 1 : -1,
@@ -313,18 +341,71 @@ function* fill(slot, t, id) {
     if (Math.abs(t.bridge(s)) < 6) dummy.scale.setScalar(0)
     dummy.updateMatrix()
     stones.setMatrixAt(j, dummy.matrix)
-    const tint = 0.17 + r() * 0.44
-    stones.setColorAt(j, stoneTint.setRGB(tint, tint, tint))
+    const tint = 0.19 + r() * 0.4
+    const dust = .18*(1-u)+.09*(1-Math.min(1,cluster))
+    stones.setColorAt(j, stoneTint.setRGB(tint, tint*(1+dust), tint*(1+1.6*dust)))
     if (j % 9 === 0) {
-      place(s, side * (0.68 + 0.32 * r()))
-      dummy.rotation.set(r() * 0.36 - 0.18, r() * 6, r() * 0.32 - 0.16)
-      dummy.scale.setScalar(0.23 + r() ** 2 * (1.28 + cluster))
-      if (Math.abs(t.bridge(s)) < 6) dummy.scale.setScalar(0)
+      const lateral = .67 + .27 * r()
+      const pitch = r() * .36 - .18, angle = r() * 6, tilt = r() * .32 - .16
+      const vigor = r() ** 2
+      const shelter = pocket(s,side,cluster,region)
+      const count = onRim || shelter<.14 ? 0 : shelter>.63 ? 3 : shelter>.38 ? 2 : 1
+      const scale = (.61+.94*vigor+.23*cluster)*(.53+.79*shelter) *
+        (t.season===3 ? .58 : t.season===0 ? 1.13 : 1)
+      for (let n=0; n<count; n++) {
+        const at = s + (n ? (patch()-.5)*.85 : 0)
+        if (at < start || at >= start+length || Math.abs(t.bridge(at)) < 8) continue
+        const section = t.section(at)
+        if (section.split || section.deck) continue
+        const margin = n ? clamp(lateral + .21*(patch()-.5),.7,.98) : lateral
+        const crevice = n===2 && cluster>.25
+        const pos = crevice ? 1+(1.12+patch()*.82)/half : margin
+        // Leave the travelled crown clear. Flatten the inner fringe on narrow paths.
+        const bias = g.attributes.lineBias.getX(row*cols+half)
+        const clearance = section.w*(pos-side*bias)
+        const height = scale * (crevice ? .71 : 1) * (.38+.62*clamp((clearance-.36)/.48,0,1))
+        place(at,side*pos)
+        dummy.rotation.set(pitch,angle+n*2.4,tilt)
+        dummy.scale.setScalar(height * (n ? .46 + .42*patch() : 1))
+        dummy.updateMatrix()
+        grass.setMatrixAt(tufts,dummy.matrix)
+        const tone = .65+.51*patch()
+        grass.setColorAt(tufts++,stoneTint.setRGB(tone, tone*(.91+.24*patch()),tone*.89))
+      }
+    }
+    // Embed broken ledges below the recoverable shoulder, never on a bridge.
+    if (j%12 === 0 && !onRim && Math.abs(t.bridge(s)) > 7 && cluster > .08) {
+      const depth = 6.5+patch()*4.5
+      place(s, side*(1+depth/half))
+      // A bed breaks into a long slab, a smaller offset shelf and loose talus.
+      // All three origins stay on sampled triangles below the rideable lip.
+      const radius = Math.min(.92,.31+.58*cluster*patch())
+      const dip = Math.atan(region.dz)+.12*(patch()-.5)
+      const strike = .35*(patch()-.5)
+      const roll = -Math.atan(region.dx)-side*(.11+.18*patch())
+      dummy.rotation.set(dip,strike,roll,'ZXY')
+      dummy.scale.set(radius*1.23,radius*.69,radius*2.18)
       dummy.updateMatrix()
-      grass.setMatrixAt(j / 9, dummy.matrix)
+      stones.setMatrixAt(blocks,dummy.matrix)
+      const tone = .39+.27*patch()
+      stones.setColorAt(blocks++,stoneTint.setRGB(tone,tone*.96,tone*.93))
+      for (let k=1;k<=2;k++) {
+        const at = s+side*radius*(k===1 ? .91+patch() : patch()*2-1.6)
+        if (at<start || at>=start+length || Math.abs(t.bridge(at))<7 || t.section(at).split) continue
+        place(at,side*(1+(depth+(k===1?.48:1.38))/half))
+        const size = radius*(k===1?.74:.39)
+        dummy.rotation.set(dip+.04*k,strike+(k===1?.14:.85),roll-side*(k===1?.06:.39),'ZXY')
+        dummy.scale.set(size*1.34,size*.74,size*(k===1?1.87:1.18))
+        dummy.updateMatrix()
+        stones.setMatrixAt(blocks,dummy.matrix)
+        stones.setColorAt(blocks++,stoneTint.setRGB(tone*.91,tone*.89,tone*.87))
+      }
     }
     if (j % 64 === 63) yield
   }
+  stones.count = blocks
+  grass.count = tufts
+  if (grass.instanceColor) grass.instanceColor.needsUpdate = true
   // Batch bounds also let the small shadow frustum reject an entire strip.
   for (const batch of [stones, grass]) {
     batch.computeBoundingSphere()
@@ -334,30 +415,39 @@ function* fill(slot, t, id) {
   stones.instanceMatrix.needsUpdate = grass.instanceMatrix.needsUpdate = true
 }
 export function ridge(scene, t, mat, shadowShape) {
-  const assets = debris(t.i === 1, mat.uniforms.season.value)
+  const assets = debris(biome(t.i), mat.uniforms.season.value)
   // PBR direct lighting is already shadowed. Attenuate the bright studio
   // environment on shaded gravel, using the same mask as the trail.
   const season = mat.uniforms.season.value
-  assets[1][1].color.setHex([0x70bf4a, 0xd4bc7a, 0xd08139, 0xe8f3ff][season])
+  assets[1][1].color.setHex([0x92b655, 0xc1ad67, 0xd49647, 0xc0b9a1][season])
   {
     assets[1][1].onBeforeCompile = (shader) => {
       shader.uniforms.gust = mat.uniforms.gust
       shader.uniforms.seconds = mat.uniforms.seconds
+      shader.uniforms.wetness = mat.uniforms.wetness
+      shader.uniforms.snowpack = mat.uniforms.snowpack
       shader.vertexShader =
-        'uniform float gust,seconds;\n' +
+        'uniform float gust,seconds,wetness,snowpack;\n' +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `
         #include <begin_vertex>
-        transformed.x+=position.y*position.y*(2.6*gust+.55*sin(seconds*4.+instanceMatrix[3].z*.81)+.26*sin(seconds*7.+instanceMatrix[3].x));`,
+        vec3 root=instanceMatrix[3].xyz;
+        float wave=.44*sin(seconds*3.7+root.z*.81)+.21*sin(seconds*6.1+root.x);
+        vec3 wind=vec3(instanceMatrix[0].x,instanceMatrix[1].x,instanceMatrix[2].x);
+        float load=.25*wetness+.39*snowpack;
+        float tip=smoothstep(.0,.31,position.y);
+        transformed.y*=1.-load*tip;
+        transformed+=normalize(wind)*position.y*position.y*clamp(1.35*gust+wave,-1.24,1.24)*(1.-load);`,
         )
     }
   }
   const rock = assets[0][1]
-  if (season === 3) rock.color.setHex(0xc3cfdb)
+  if (season === 3) rock.color.lerp(new T.Color(0xc3cfdb),.76)
   rock.envMapIntensity = mat.uniforms.night.value ? 0.035 : 0.24
   rock.onBeforeCompile = (shader) => {
-    for (const key of ['sun', 'riderPos', 'riderAxis', 'crankPhase', 'brakePitch'])
+    shader.uniforms.wetness = mat.uniforms.wetness
+    for (const key of ['sun', 'riderPos', 'riderAxis', 'crankPhase', 'brakePitch', 'stone', 'bedAxis'])
       shader.uniforms[key] = mat.uniforms[key]
     shader.vertexShader =
       'varying vec3 gravelWorld;\n' +
@@ -368,12 +458,20 @@ export function ridge(scene, t, mat, shadowShape) {
       #include <project_vertex>`,
       )
     shader.fragmentShader =
-      'varying vec3 gravelWorld; uniform vec3 sun;\n' +
+      'varying vec3 gravelWorld; uniform vec3 sun,bedAxis; uniform float wetness; uniform highp sampler3D stone;\n' +
       shadowShape +
-      shader.fragmentShader.replace(
+      shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        float grit=texture(stone,gravelWorld*(13./64.)).r;
+        float layer=dot(gravelWorld,bedAxis)*5.4+.36*grit;
+        float joint=(1.-smoothstep(.02,.13,abs(fract(layer)-.5)))*(1.-smoothstep(.07,.43,fwidth(layer)));
+        float damp=wetness*clamp(1.2-.58*grit+.23*joint,0.,1.);
+        roughnessFactor=mix(roughnessFactor,.43,damp);
+        diffuseColor.rgb*=(.78+.41*grit-.24*joint)*(1.-.25*damp);
+      `).replace(
         '#include <opaque_fragment>',
         `
-      outgoingLight*=vec3(.67,.53,.43);
+      outgoingLight*=vec3(.58,.55,.52);
       #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
         DirectionalLightShadow st=directionalLightShadows[0];
         float lit=getShadow(directionalShadowMap[0],st.shadowMapSize,st.shadowIntensity,st.shadowBias,st.shadowRadius,vDirectionalShadowCoord[0]);
@@ -518,9 +616,26 @@ export function ridge(scene, t, mat, shadowShape) {
           b.live.push(b.next)
           show(b.next)
           b.next = old
+        } else if (id === base - 1) {
+          // Rewind across a seam. Replace only the incoming strip. The
+          // outgoing strip is already the exact spare for forward playback.
+          const spare = b.live.pop()
+          spare.group.visible = false
+          complete(fill(b.next, t, id + b.first))
+          show(b.next)
+          b.live.unshift(b.next)
+          b.next = spare
+          b.job = null
+          continue
         } else {
+          // Reuse overlapping terrain on longer seeks. Keep the near
+          // instance batches in their established scene traversal order.
+          const shift = id - base
+          if (!b.next.amount && Math.abs(shift) < b.live.length)
+            b.live = b.live.slice(shift).concat(b.live.slice(0,shift))
           b.live.forEach((slot, j) => {
-            complete(fill(slot, t, id + b.first + j))
+            const target = id + b.first + j
+            if (slot.id !== target) complete(fill(slot, t, target))
             show(slot)
           })
         }

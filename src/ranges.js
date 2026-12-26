@@ -10,12 +10,19 @@ import { landmarks } from './landmarks.js'
 export const strata = `
 vec3 bedding(vec3 p,float noiseValue){
   float h=p.y+.17*p.x-.11*p.z+9.*sin(p.x*.032+p.z*.017)+2.*noiseValue;
-  float u=fract(h*.025+.14*sin(h*.12));
-  vec3 c=mix(vec3(.53,.202,.123),vec3(.92,.51,.258),smoothstep(.12,.14,u));
-  c=mix(c,vec3(.926,.806,.56),smoothstep(.38,.415,u));
-  c=mix(c,vec3(.56,.52,.39),smoothstep(.575,.59,u));
-  c=mix(c,vec3(.65,.318,.201),smoothstep(.73,.748,u));
-  return mix(c,vec3(.94,.793,.627),smoothstep(.92,.935,u));
+  // Filter the continuous phase, including the wrap from chalk into red clay.
+  float phase=h*.025+.14*sin(h*.12);
+  float width=fwidth(phase);
+  float aa=min(.06,.5*width);
+  float u=fract(phase);
+  vec3 red=vec3(.53,.202,.123);
+  vec3 c=mix(red,vec3(.92,.51,.258),smoothstep(.12-aa,.14+aa,u));
+  c=mix(c,vec3(.926,.806,.56),smoothstep(.38-aa,.415+aa,u));
+  c=mix(c,vec3(.56,.52,.39),smoothstep(.575-aa,.59+aa,u));
+  c=mix(c,vec3(.65,.318,.201),smoothstep(.73-aa,.748+aa,u));
+  c=mix(c,vec3(.94,.793,.627),smoothstep(.9-aa,.935+aa,u));
+  c=mix(c,red,smoothstep(.96-aa,1.,u));
+  return mix(c,vec3(.745,.506,.337),smoothstep(.065,.37,width));
 }
 `
 const fragmentShader =
@@ -40,7 +47,7 @@ void main(){
   float m=fbm(q*.006);
   float fine=fbm(q*.097);
   float slope=1.-n.y;
-  float light=.49+.65*max(0.,dot(n,sun));
+  float light=.49+.65*max(0.,dot(n,sun))*daylight();
   float fissure=fbm(vec2(p.x+p.z*.72,p.y*.29)*.074);
   light*=.85+.28*fissure;
   vec3 meadow=mix(vec3(.109,.235,.126),vec3(.602,.655,.29),m);
@@ -80,6 +87,7 @@ void main(){
   if(season==2)meadow=mix(meadow,vec3(.8,.42,.117),.22+.51*m);
   if(season==0)meadow=mix(meadow,vec3(.39,.61,.17),.27+.25*m);
   float stone=max(smoothstep(.09,.36,slope+.23*(m-.5)),smoothstep(line-180.,line+170.,h+160.*(m-.5)));
+  cliff=escarpment(p,n,cliff,m,fissure);
   vec3 c=mix(meadow,cliff,stone)*(.72+.28*m+.27*fine);
   float frost=season==3?max(140.,altitude-1320.):line+(season==0?270.:570.);
   c=seasonalSlope(c,n,h,frost,m,fine);
@@ -87,7 +95,7 @@ void main(){
   if(wet>.02){
     vec3 lake=mix(vec3(.032,.187,.328),vec3(.117,.581,.64),1.-smoothstep(.35,1.,wet));
     float wave=grainAt(p.xz*vec2(.014,.11)+seconds*.24);
-    lake+=.087*(wave-.5)+vec3(.52,.43,.26)*pow(max(0.,dot(normalize(cameraPosition-p),reflect(-sun,vec3(0.,1.,0.)))),18.)*wave;
+    lake+=.087*(wave-.5)+vec3(.52,.43,.26)*pow(max(0.,dot(normalize(cameraPosition-p),reflect(-sun,vec3(0.,1.,0.)))),18.)*wave*beam;
     c=mix(c,lake,smoothstep(.24,.59,wet));
   }
   vec3 ray=normalize(p-cameraPosition);

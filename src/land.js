@@ -1,11 +1,16 @@
-import { bands } from './ground.js'
-import { printCount, spacing, scuff } from './prints.js'
+import { biome } from './biome.js'
+import { windSpeed } from './wind.js'
+import { precipitation } from './storm.js'
+import { groundContact } from './feedback.js'
+import { sunlight } from './sunlight.js'
+import { bands, surfaceMask } from './ground.js'
+import { printClock, printCount, spacing, scuff } from './prints.js'
 import { horizon } from './climate.js'
 import { ranges, strata } from './ranges.js'
 import { babadag } from './babadag.js'
 import { basin } from './basin.js'
 import { bakeSun } from './horizon.js'
-import { sediment } from './sediment.js'
+import { sediment, scree } from './sediment.js'
 import * as T from 'three'
 import { ridge } from './ridge.js'
 import { random } from './trail.js'
@@ -15,11 +20,12 @@ uniform sampler2D grain;
 uniform vec3 sun, haze, warmth;
 uniform bool whiteRock, sunset, morning, night, cape;
 uniform int season,region;
+uniform vec3 bedAxis,stoneHue;
 ${strata}
 uniform float finishAt;
 uniform vec2 crossings;
 uniform vec3 lampOrigin, lampAim;
-uniform float detail,storm,wetness,gust,seconds,flash;
+uniform float detail,storm,rainRate,printTime,wetness,pools,moisture,snowpack,gust,seconds,flash,rainClock;
 uniform highp sampler3D stone;
 float mineral(vec3 pos) {return texture(stone,pos/64.).r;}
 vec3 grade(vec3 c){
@@ -106,7 +112,12 @@ void main(){
    gl_FragColor=vec4(mix(horizonLight(d),c,smoothstep(0.,.12,h))+flash,1.);
    return;
  }
- c+=vec3(1.,.83,.52)*(.31*pow(s,9.)+.62*pow(s,85.)+pow(s,1800.));
+ // Broad forward scatter survives thin cloud, the narrow solar disc does not.
+ float discDist=length(d-sun);
+ float aa=max(.0005,fwidth(discDist));
+ float disc=1.-smoothstep(.006-aa,.006+aa,discDist);
+ c+=warmth*(.23*pow(s,9.)*(.32+.68*beam)+
+   (.51*pow(s,85.)+.79*pow(s,1250.)+1.8*disc)*transmittance*(1.-.72*front));
  gl_FragColor=vec4(mix(horizonLight(d),grade(c),smoothstep(0.,.145,h))+flash,1.);
 }`
 const shadowShape = `
@@ -146,12 +157,14 @@ const ground =
   shared +
   `
 varying vec2 V;
+varying float ridingLine;
+${horizon}
 varying vec2 basinXZ;
 #include <common>
 #include <packing>
 #include <shadowmap_pars_fragment>
 
-uniform sampler2D soil;
+uniform sampler2D soil, screeMap;
 uniform highp sampler2D printsMap;
 uniform vec3 frontPatch, rearPatch;
 // Interpolate between adjacent contact samples. The time test also works
@@ -166,14 +179,14 @@ vec2 tyrePrint(int wheel, float along, float footprint, float grainNoise){
   vec3 tip=wheel==0?frontPatch:rearPatch;
   float endRow=tip.y/${spacing};
   if(tip.z>=0. && row>endRow)return vec2(0.);
-  if(a.w!=float(i) || a.y>seconds)return vec2(0.);
+  if(a.w!=float(i) || a.y>printTime)return vec2(0.);
   float span=${spacing};
   if(tip.z>=0. && float(i+1)>endRow){
-    b.xyz=vec3(tip.x,seconds,tip.z);
+    b.xyz=vec3(tip.x,printTime,tip.z);
     span=max(.0001,tip.y-float(i)*${spacing});
   }else if(b.w!=float(i+1))return vec2(0.);
   vec3 sampleAt=mix(a.xyz,b.xyz,fract(row)*${spacing}/span);
-  if(sampleAt.y>seconds)return vec2(0.);
+  if(sampleAt.y>printTime)return vec2(0.);
   float slide=sampleAt.z;
   float width=.037+.015*slide;
   float x=(P.x-sampleAt.x)*inversesqrt(1.+pow(abs(b.x-a.x)/span,2.));
@@ -186,7 +199,10 @@ vec2 tyrePrint(int wheel, float along, float footprint, float grainNoise){
   float tread=1.-smoothstep(.13,.3,tooth);
   tread=mix(tread,.48,smoothstep(.006,.026,footprint));
   float depth=path*(.42+.58*mix(tread,1.,slide))*(.76+.67*slide);
-  return vec2(depth,edge*.53);
+  float age=printTime-sampleAt.y;
+  float fade=season==3 ? exp(-age*.019) :
+    season==2 && moisture>0. ? exp(-age*.013) : 1.;
+  return vec2(depth,edge*.53)*fade;
 }
 // Surface gradient bump mapping in world metres, valid on vertical walls too.
 vec3 relief(vec3 normal,float height){
@@ -239,14 +255,58 @@ void main(){
     imprint=(max(front,rear)+.26*min(front,rear))*(1.-smoothstep(17.,32.,dist));
     imprint*=.82+.37*grit+.34*V.y;
   }
-  float rut=abs(V.x+.21*(fb(q*.51)-.5)+.035*(layer.r-.5));
+  ${surfaceMask}
+  float rut=abs(V.x-ridingLine+(.21-.32*abs(ridingLine))*(fb(q*.51)-.5)+.035*(layer.r-.5));
   float worn=smoothstep(.32,.68,n(q*.68));
   float track=(1.-smoothstep(.01,.065,rut))*worn;
   float lip=(1.-smoothstep(.0,.027,abs(rut-.062)))*worn;
-  float crack=layer.g*smoothstep(.32,.63,f);
-  float reliefHeight=mix(.009*layer.r+.0022*grit-.005*crack+.003*lip-.005*track,
-    .063*veins+.021*chips-.019*fissure-.015*cut,wall);
-  reliefHeight+=(imprint.y-imprint.x)*(season==3?.012:.0055);
+  float burnish=terrainType>0. || iceZone ? 0. : (1.-smoothstep(.045,.21,rut))*smoothstep(.04,.27,abs(ridingLine));
+  float grainFade=1.-smoothstep(.004,.024,footprint);
+  float crack=layer.g*smoothstep(.32,.63,f)*(1.-.66*wall)*(.48+.52*grainFade);
+  // Compact the central rolling line. Coarse aggregates collect on the
+  // broken edge and follow the same relief and pigment field.
+  float shoulder=smoothstep(.28,.91,abs(V.x)+.32*(f-.5)+.16*(veins-.5));
+  float fines=smoothstep(.28,.73,.45*f+.34*veins+.21*chips);
+  float aggregate=smoothstep(.21,.64,layer.b+.16*flakes.r+.12*(f-.5));
+  float gravel=aggregate*(.22+.78*shoulder)*fade;
+  // The polished line deflects fine debris to its lip. Drainage exposes
+  // coarser flakes in broken fans, especially below the outside shoulder.
+  float polish=1.-smoothstep(.03,.29,rut+.045*(rough-.5));
+  float wash=fb(vec2(P.x*1.64+P.z*.19,P.z*.39)+.41*vec2(f,veins));
+  float fan=smoothstep(.31,.69,wash+.28*(rough-.5)+.14*(chips-.5));
+  float channel=abs(wash-.46+.08*(veins-.5));
+  float rill=(1.-smoothstep(.008,.053,channel))*shoulder*smoothstep(.27,.61,f)
+    *(1.-smoothstep(.016,.11,fwidth(wash)))*(1.-wall);
+  vec2 bedUV=mat2(.91,.415,-.415,.91)*q*.25+.044*vec2(f,veins);
+  vec4 scree=texture2D(screeMap,bedUV);
+  float rubble=(.045+.26*shoulder+.51*fan+.14*lip)*(1.-.82*polish);
+  if(terrainType==1.)rubble=mix(rubble,.58+.36*fan-.32*polish,onPath);
+  if(terrainType==3.)rubble=mix(rubble,.52+.36*fan,onPath);
+  if(terrainType==4.)rubble*=1.-.84*onPath;
+  if(season==3)rubble*=1.-smoothstep(.34,.89,N.y)*(.59+.26*snowpack)*(1.-onPath);
+  rubble*=smoothstep(.4,.88,N.y)*(1.-.91*ice-.69*mud-.75*powder)
+    *(1.-.85*clamp(imprint.x,0.,1.))*(1.-smoothstep(.017,.082,footprint));
+  float pebbles=rubble*scree.b;
+  float pocket=rubble*scree.g;
+  // Break the bedding across shear planes, then filter subpixel seams.
+  float shear=dot(P.xz,vec2(.36,-.22))+.73*lensing+.19*veins+.52*bed;
+  float fault=1.-smoothstep(.012,.082,abs(fract(shear)-.5));
+  fault*=1.-smoothstep(.07,.43,fwidth(shear));
+  float slipPlane=smoothstep(.39,.58,veins+.37*(lensing-.5));
+  float ledge=dot(P,bedAxis)+1.38*bed+.78*lensing+.33*veins+.12*chips+.34*slipPlane;
+  float split=abs(fract(ledge)-.5);
+  float joints=(1.-smoothstep(.01,.075,split))*(1.-smoothstep(.05,.46,fwidth(ledge)));
+  float exposed=smoothstep(.36,.69,bed+.47*(veins-.5)+.28*(lensing-.5));
+  float fracture=joints*(.12+.88*exposed)+.58*fault*smoothstep(.32,.65,bed);
+  float reliefHeight=mix((.004+.003*grainFade)*layer.r+.0012*grit*grainFade-.004*crack+.003*lip-.005*track+.004*gravel,
+    .063*veins+.021*chips-.019*fissure-.015*cut-.013*fracture,wall);
+  reliefHeight+=.014*rubble*scree.r-.0016*pocket-.0065*rill-.002*polish*(1.-wall);
+  // Optical relief only. Ice scuffs, powder banks up and clay keeps a groove.
+  float pressed=clamp(imprint.x,0.,1.);
+  float bank=imprint.y*(1.-pressed);
+  reliefHeight*=1.-.78*ice-.38*mud;
+  reliefHeight+=(bank-pressed)*(.0055+.012*powder+.009*mud-.0048*ice);
+  reliefHeight+=.006*bank*(mud+powder);
   vec3 micro=relief(N,reliefHeight);
   N=normalize(mix(N,micro,(1.-smoothstep(7.,36.,dist))*(detail>.5?1.:.54)));
   float band=.31*bed+.38*lensing+.31*mineral(p*.072);
@@ -269,18 +329,25 @@ void main(){
   if(region==8)rock=mix(rock,vec3(.96,.669,.511)*(.64+.68*veins),.48);
   if(region==9){rock*=vec3(.55,.65,.67);dirt*=vec3(.75,.82,.78);}
   if(region==10)rock=mix(rock,bedding(P,veins)*(.67+.57*chips),.78);
+  rock=mix(rock,stoneHue*(.58+.69*band+.26*(veins-.5)),wall*(region==10?.09:.29)*(1.-.65*N.y));
+  vec3 mineralTint=stoneHue*vec3(.97,.99,1.04);
+  dirt=mix(dirt,mineralTint*(.61+.61*layer.r),gravel*.53);
+  dirt*=1.+.28*burnish+.14*(fines-.5)-.065*shoulder+.045*track;
   dirt*=.94+.43*(f-.5)+.105*(layer.a-.5)+.33*(layer.r-.47)+.21*layer.b-.49*crack-.064*track+.06*lip+.16*(grit-.5);
   dirt*=1.02-.095*wall+.33*(rough-.5);
+  dirt*=1.+.09*polish-.11*rill+.21*(fan-.5)*shoulder;
   // Fractured bedding breaks up the lighting on long sloping faces.
   float outcrop=mineral(P*.085+vec3(lensing,0.,bed));
-  vec3 scarp=relief(N,outcrop*1.28+.37*bed);
+  float chute=abs(mineral(P*vec3(.265,.054,.265)+.49*vec3(bed,lensing,outcrop))-.46);
+  float gully=(1.-smoothstep(.015,.17,chute))*smoothstep(.22,.67,1.-N.y);
+  float shelf=smoothstep(.22,.64,bed+.35*(lensing-.5))*(1.-gully);
+  vec3 scarp=relief(N,outcrop*1.28+.37*bed+.34*shelf-.26*gully);
   N=normalize(mix(N,scarp,wall*smoothstep(4.,32.,dist)*.74));
-  float light=max(dot(N,sun),0.);
   float faceFade=wall*smoothstep(9.,95.,dist);
   float debris=fb(vec2(P.z*.16,P.y*.12)+P.x*.076);
   rock*=1.+faceFade*(debris-.5)*.53;
-  rock*=1.+wall*(.28*(flakes.r-.48)-.21*flakes.g);
-  light=mix(light,.11+.7*light,faceFade);
+  rock*=1.+wall*(.28*(flakes.r-.48)-.15*flakes.g-.22*gully+.12*(shelf-.5));
+
   vec3 bounce=mix(vec3(.231,.261,.34),vec3(.405,.458,.55),N.y*.5+.5);
   if(season==0){
     dirt*=vec3(.83,.87,.89);
@@ -288,56 +355,110 @@ void main(){
     dirt=mix(dirt,vec3(.36,.47,.16),moss);
     rock=mix(rock,vec3(.356,.422,.164),moss*smoothstep(.52,.99,N.y));
   }
-  float patchZone=smoothstep(.61,1.10,sin(-P.z*.157+1.7)+.42*sin(-P.z*.39));
+  float patchZone=smoothstep(.61,1.10,frostWave);
   // Broken bedding and scree follow the actual hillside beyond the tyre line.
   float skirt=smoothstep(1.01,1.97,abs(V.x));
   float ribShade=fb(vec2(P.x*.24+P.z*.1,P.y*.091)+lensing*1.5);
-  float stratum=sin(P.y*3.15+P.x*.54+P.z*.32+3.1*bed);
-  rock*=1.+skirt*(.64*(ribShade-.5)+.14*stratum-.22*cut);
+  float stratum=sin(ledge*2.09)*(1.-smoothstep(.32,1.4,fwidth(ledge)));
+  rock*=1.+skirt*(.64*(ribShade-.5)+.09*stratum*exposed-.22*cut);
+  rock*=1.+wall*(.15*(bed-.5)-.29*fracture*smoothstep(.31,.65,ribShade+.24*(veins-.5))-.13*fissure);
+  // Low growth on sheltered ledges, leaving the riding surface readable.
+  float habitat=smoothstep(.42,.69,rough+.24*(f-.5)+.37*(chips-.5)+.18*(flakes.r-.5))*smoothstep(.33,.78,N.y);
+  vec3 cover=season==0?vec3(.36,.485,.18):season==2?vec3(.52,.305,.129):vec3(.52,.46,.245);
+  if(season!=3)rock=mix(rock,cover*(.7+.62*veins+.18*(grit-.5)),
+    habitat*smoothstep(.66,1.05,abs(V.x))*(region==8||region==10?.16:.55));
   float film=0.;
   if(season==2){
     vec3 autumn=mix(vec3(.47,.152,.044),vec3(.88,.52,.094),layer.r);
     dirt=mix(dirt*vec3(1.,.86,.71),autumn,patchZone*smoothstep(.36,.62,layer.r+.21*(grit-.5)));
-    film=wetness*smoothstep(.18,.85,N.y)*(.32+.68*smoothstep(.36,.68,1.-rough));
-    // Rain rings only form on shallow wet patches, with a phase per cell.
-    if(detail>.5 && dist<14.){
+    // Exposed, sun-facing rock dries first. Recesses retain the slower pool layer.
+    float drying=night ? 0. : beam*max(0.,dot(normalize(face),sun))*(1.-rainRate)*smoothstep(.31,.82,rough);
+    film=wetness*(1.-.45*drying)*smoothstep(.18,.85,N.y)*(.32+.68*smoothstep(.36,.68,1.-rough));
+    // Water settles in shallow pockets and ruts. Smooth the reflection
+    // normal only where a continuous film can cover the coarse texture.
+    float pool=smoothstep(.34,.69,1.-rough+.12*track+.21*pressed-.18*gravel+.14*(pools-.5)+.18*rill-.25*pebbles)
+      *smoothstep(.76,.97,normalize(face).y)*pools*(1.-wall);
+    film+=.75*pool;
+    N=normalize(mix(N,normalize(face),pool*.69));
+    if(detail>.5 && dist<14. && pool>.02){
       vec2 cell=P.xz*3.7;
-      float phase=fract(seconds*2.6+hash(floor(cell)));
-      float ripple=abs(length(fract(cell)-.5)-.48*phase);
-      film+=.46*storm*(1.-smoothstep(.008,.043,ripple))*(1.-phase)*film;
+      vec2 id=floor(cell);
+      vec2 delta=fract(cell)-.5+.23*(vec2(hash(id),hash(id+8.))-.5);
+      float phase=fract(rainClock*2.6+hash(id+17.));
+      float radial=length(delta);
+      float wave=radial-.37*phase;
+      float ripple=(1.-smoothstep(.01,.067,abs(wave)))*(1.-phase)*rainRate*pool
+        *(1.-smoothstep(6.,14.,dist));
+      N=normalize(N+vec3(delta.x,0.,delta.y)/max(.02,radial)*wave*14.*ripple);
+      film+=.54*ripple;
     }
-    dirt*=1.-.35*wetness;
-    rock*=1.-.24*wetness;
+    dirt*=1.-.35*moisture*(1.-.26*drying);
+    rock*=1.-.24*wetness*(1.-.48*drying);
   }
   if(season==3){
-    float pack=smoothstep(.23,.79,N.y+.5*(veins-.5)+.46*wall*(outcrop-.5));
+    float pack=smoothstep(.23,.79,mix(N.y,normalize(face).y,.72)+.24*(snowpack-.52)+.5*(veins-.5)+.46*wall*(outcrop-.5)+.12*shelf);
     vec3 snow=vec3(.81,.875,.94)*(.93+.18*mix(layer.r,flakes.r,wall)+.11*(grit-.5)-.17*track);
-    dirt=mix(dirt,snow,pack*(.62+.34*smoothstep(.0,.48,rut))*(1.-.38*V.y));
+    dirt=mix(dirt,snow,pack*(.51+.22*snowpack+.27*smoothstep(.0,.48,rut))*(1.-.38*V.y));
     rock=mix(rock,snow,pack);
-    film=patchZone*(1.-wall);
-    dirt=mix(dirt,vec3(.394,.577,.737)*(.81+.33*layer.r),film*.9);
+    film=0.;
+    dirt=mix(dirt,vec3(.68,.78,.86),.18*patchZone*onPath);
     dirt*=1.-.10*(1.-smoothstep(.02,.065,rut));
 
   }
   albedo=mix(dirt,rock,rim);
   ${bands}
-  float pressed=clamp(imprint.x,0.,1.);
-  float stain=season==3?.43:season==2?.29+.17*wetness:.315;
-  albedo*=1.-stain*pressed+.14*imprint.y*(1.-pressed);
-  if(season==3)albedo*=mix(vec3(1.),vec3(.78,.91,1.),pressed);
-  if(season==2)film+=pressed*.29*wetness;
+  vec2 soilDx=dFdx(P.xz)*vec2(.24,.16), soilDy=dFdy(P.xz)*vec2(.24,.16);
+  if(ice>0.){
+    // Snow survives along the lip and in rough pockets within the ice.
+    float slush=smoothstep(.48,.82,.38*rough+.22*grit+.32*veins+.31*shoulder+.5*(1.-patchZone));
+    float seams=textureGrad(soil,P.xz*vec2(.24,.16)+.041*vec2(f,veins),soilDx,soilDy).g;
+    float frost=clamp(.09+.61*seams+.33*crack+.2*gravel+.39*pressed+.62*slush,0.,1.);
+    vec3 glaze=mix(vec3(.28,.445,.555),vec3(.844,.927,.992),frost);
+    albedo=mix(albedo,glaze*(.76+.31*veins+.17*layer.r+.12*(grit-.5)),ice);
+    film=ice*(.95-.73*frost);
+    N=normalize(mix(N,normalize(face),ice*(.62-.37*frost)));
+  }
+  if(mud>0.){
+    float clay=smoothstep(.23,.7,.42*layer.r+.48*rough+.24*grit-.21*track);
+    vec3 earth=mix(vec3(.256,.14,.077),vec3(.57,.342,.195),clay);
+    float churn=.95+.21*chips+.34*bank-.18*crack+.24*layer.b;
+    albedo=mix(albedo,earth*churn*(1.-.19*moisture),mud*.92);
+    film=mix(film,.18+.28*wetness+.2*pools+.34*pressed+.15*track-.16*clay,mud);
+  }
+  vec3 shard=mix(stoneHue,albedo,.48)*(.69+.71*scree.a+.12*veins);
+  if(season==3)shard=mix(shard,vec3(.82,.87,.94),powder*.78);
+  albedo=mix(albedo,shard,pebbles)*(1.-.23*pocket);
+  film=film*(1.-.51*pebbles)+wetness*(.14*rill+.09*pocket);
+  float stain=mix(mix(season==2?.29+.17*moisture:.315,.19,mud),.105,powder);
+  albedo*=1.-stain*pressed*(1.-ice)+(.14+.34*powder+.19*mud)*bank;
+  albedo=mix(albedo,vec3(.49,.648,.765)*(.89+.22*layer.r),powder*pressed*.68);
+  film+=pressed*(.15*powder+.19*wetness);
+  film=clamp(film,0.,1.);
   float gate=P.z+finishAt;
   if(abs(gate)<.45 && abs(V.x)<.98){
     float check=mod(floor(P.x/.3)+floor((gate+.45)/.3),2.);
     albedo=mix(albedo,vec3(.065+.86*check),.75+.16*grit);
   }
   float clouds=smoothstep(.37,.55,n((P.xz+vec2(4.,1.5)*seconds)*.009));
-  c=albedo*(bounce+warmth*(sunset?.93:.81)*pow(light,.72)*mix(.63,1.,clouds));
+  float light=max(dot(N,sun),0.);
+  light=mix(light,.11+.7*light,faceFade);
+  float exposure=daylight()*mix(.69,1.,clouds);
+  float cavity=clamp(.22*crack+wall*(.21*fissure+.19*cut+.13*gully)+.23*pocket+.1*rill,0.,.42);
+  bounce*=mix(vec3(.88,.91,.98),vec3(1.04,1.,.96),.5+.5*N.y)*(1.-cavity);
+  c=albedo*(bounce+warmth*(sunset?.93:.81)*pow(light,.72)*exposure);
   if(film>0.){
     vec3 eye=normalize(cameraPosition-P);
-    float glint=pow(max(dot(reflect(-eye,N),sun),0.),38.);
-    float fresnel=pow(1.-max(dot(eye,N),0.),3.);
-    vec3 reflected=vec3(.61,.747,.86)*(.054+.37*fresnel+.66*glint)*film;
+    vec3 ray=reflect(-eye,N);
+    float gloss=clamp(film*(1.-.47*rough),0.,1.);
+    float glint=pow(max(dot(ray,sun),0.),mix(19.,78.,gloss));
+    float fresnel=pow(1.-clamp(dot(eye,N),0.,1.),4.);
+    vec3 skyTint=mix(horizonLight(ray),sunset?vec3(.23,.32,.46):vec3(.19,.39,.63),
+      smoothstep(0.,.75,ray.y)*(.48+.52*beam));
+    // Overcast sky still reflects even when the solar disc is hidden.
+    float sheet=smoothstep(.28,.83,film)*smoothstep(.53,.93,N.y);
+    float lowAngle=1.-smoothstep(.06,.69,dot(eye,N));
+    vec3 reflected=(skyTint*(.055+.4*fresnel+.21*sheet*lowAngle)+warmth*.64*glint*beam*light)*film;
+    if(night)reflected=vec3(.23,.38,.61)*(.06+.33*fresnel+.28*glint)*film;
     c+=reflected;
     albedo+=reflected;
   }
@@ -347,7 +468,7 @@ void main(){
    if(season==0)leaves*=vec3(1.14,1.56,.94);
    if(season==2)leaves=mix(vec3(.19,.083,.026),vec3(.867,.448,.067),V.y);
    if(season==3)leaves=mix(vec3(.144,.167,.18),vec3(.82,.88,.93),V.y*V.y);
-   c=leaves*(.57+warmth*.84*lit);
+   c=leaves*(.57+warmth*.84*lit*daylight());
  }else{
    // All drainage, crops and exposed beds share the terrain's local coordinates.
    vec2 a=cape?vec2(110.-basinXZ.x,basinXZ.y-830.):basinXZ;
@@ -369,7 +490,15 @@ void main(){
    float pigment=.19*strata+.22*g+.15*broken+.07*bed+.19*fold+.18*talusGrain;
    vec3 base=mix(vec3(.43,.242,.162),vec3(.896,.657,.449),smoothstep(.18,.8,pigment));
    if(whiteRock)base=mix(vec3(.47,.372,.253),vec3(.965,.895,.773),pigment);
-   base*=.91+.22*crags-.23*cleft+.17*(broken-.5);
+   float beds=dot(formation,bedAxis)*.036+1.16*fold+.42*strata;
+   float seam=(1.-smoothstep(.016,.126,abs(fract(beds)-.5)))*(1.-smoothstep(.08,.48,fwidth(beds)));
+   base=mix(base,stoneHue*(.62+.6*pigment),.31*slope)*(1.-.2*seam*slope*smoothstep(.3,.69,crags+.34*(fold-.5)));
+   float chute=smoothstep(.21,.68,slope)*smoothstep(.32,.69,fold+.2*(g-.5));
+   base*=.91+.22*crags-.23*cleft+.17*(broken-.5)+chute*(.27*(bed-.5)-.17*cleft);
+   float groveMask=smoothstep(.39,.68,g+.28*(broken-.5))*(1.-smoothstep(.15,.46,slope))
+                  *(1.-smoothstep(96.,265.,V.y));
+   vec3 scrub=season==0?vec3(.24,.39,.15):season==2?vec3(.427,.245,.113):vec3(.318,.337,.158);
+   if(season!=3)base=mix(base,scrub*(.68+.7*crags),groveMask*(whiteRock?.34:.72));
    if(season==0)base=mix(base,vec3(.35,.51,.205),.54*smoothstep(.54,.95,N.y)*smoothstep(.31,.64,g));
    if(season==2)base*=vec3(1.05,.86,.72)*(1.-.19*storm);
    if(season==3){
@@ -380,7 +509,7 @@ void main(){
    float visibility=1.-smoothstep(.025,.82,V.x-12.);
    coverField=fb((P.xz+vec2(4.,1.5)*seconds)*.0035);
    float cloudShade=.68+.32*smoothstep(.28,.64,coverField);
-   c=base*(shade+warmth*.99*pow(light,.79)*visibility*cloudShade);
+   c=base*(shade+warmth*.99*pow(light,.79)*visibility*cloudShade*daylight());
    c*=.81+.19*visibility;
    if(V.y<83.){
     vec3 hillside=c;
@@ -464,11 +593,16 @@ void main(){
  #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
  if(dist<24.){
    DirectionalLightShadow st=directionalLightShadows[0];
-   c*=mix(vec3(.36,.431,.548),vec3(1.),getShadow(directionalShadowMap[0],st.shadowMapSize,st.shadowIntensity,st.shadowBias,st.shadowRadius,vDirectionalShadowCoord[0]));
+   vec4 sc=vDirectionalShadowCoord[0];
+   vec2 edge=abs(sc.xy/sc.w-.5);
+   float footprint=1.-smoothstep(.425,.495,max(edge.x,edge.y));
+   float lit=getShadow(directionalShadowMap[0],st.shadowMapSize,st.shadowIntensity,st.shadowBias,st.shadowRadius,sc);
+   vec3 shade=mix(vec3(.42,.49,.61),vec3(.48,.43,.52),sunset?.65:0.);
+   c*=mix(vec3(1.),shade,(1.-lit)*footprint*(.35+.65*beam));
  }
  #else
  if(!night && dist<8.){
-   c*=.62+.38*riderShadow(P);
+   c*=1.-.38*(1.-riderShadow(P))*(.35+.65*beam);
  }
  #endif
  if(season==2)c*=mix(vec3(1.),vec3(.69,.78,.88),storm);
@@ -495,7 +629,7 @@ void main(){
      float focus=exp(-dot(uv*vec2(5.,7.),uv*vec2(5.,7.)));
      vec2 spill=uv+vec2(0.,.145);
      float wide=exp(-dot(spill*vec2(1.94,2.65),spill*vec2(1.94,2.65)));
-     float beam=(1.72*focus+.84*wide)*smoothstep(.04,.64,reach)
+     float lampBeam=(1.72*focus+.84*wide)*smoothstep(.04,.64,reach)
        *(1.-smoothstep(.49,.72,length(uv)))/(1.+.006*reach*reach);
      float lit=1.;
      #if defined(USE_SHADOWMAP) && NUM_SPOT_LIGHT_SHADOWS > 0
@@ -503,7 +637,7 @@ void main(){
        lit=getShadow(spotShadowMap[0],st.shadowMapSize,st.shadowIntensity,st.shadowBias,st.shadowRadius,vSpotLightCoord[0]);
      #endif
      float incidence=max(0.,dot(N,-normalize(ray)));
-     float energy=beam*mix(.13,1.,lit)*(.29+1.33*sqrt(incidence));
+     float energy=lampBeam*mix(.13,1.,lit)*(.29+1.33*sqrt(incidence));
      moon+=albedo*vec3(1.,.989,.957)*energy/(1.+.76*energy);
    }else if(V.x>=12. && V.y<24. && !whiteRock){
      float village=smoothstep(.63,.8,fb(basinXZ*.014))*smoothstep(.81,.98,n(basinXZ*.24));
@@ -513,11 +647,19 @@ void main(){
    return;
  }
  float fog=1.-exp(-(.00029+(season>=2?.00052*storm:0.))*dist-.000000083*dist*dist);
- vec3 air=mix(sunset?vec3(.67,.426,.399):vec3(.42,.552,.728),haze,smoothstep(700.,2900.,dist));
+ vec3 ray=normalize(P-cameraPosition);
+ vec3 air=sunset?vec3(.67,.426,.399):vec3(.42,.552,.728);
+ float forward=pow(max(dot(ray,sun),0.),5.)*beam;
+ air=mix(air,warmth,.39*forward);
+ fog+=.12*forward*(1.-fog)*smoothstep(55.,850.,dist);
  if(morning)fog+=.42*(1.-fog)*smoothstep(90.,420.,dist)*(1.-smoothstep(-270.,-93.,P.y-cameraPosition.y));
  if(season==3)air=mix(air,vec3(.821,.868,.93),.58);
  if(season==2)air=mix(air,vec3(.371,.427,.508),.77*storm);
- gl_FragColor=vec4(grade(mix(c,air,fog)+.4*flash),1.);
+ // Blend the two air colours, then apply extinction just once.
+ float farAir=smoothstep(700.,2900.,dist);
+ vec3 nearColor=grade(mix(c,air,fog)+.4*flash);
+ vec3 farColor=mix(grade(c+.4*flash),horizonLight(ray)+flash,fog);
+ gl_FragColor=vec4(mix(nearColor,farColor,farAir),1.);
 }`
 function mesh(pos, uv, cols, mat) {
   const geo = new T.BufferGeometry(),
@@ -609,6 +751,7 @@ export function landscape(scene, t, season, period, lamp) {
             ? [-0.52, 0.82, 0.78]
             : [0.34, 0.62, 1.12]),
   ).normalize()
+  const profile = biome(t.i)
   const printsMap = new T.DataTexture(
     new Float32Array(printCount * 8),
     printCount,
@@ -626,6 +769,8 @@ export function landscape(scene, t, season, period, lamp) {
     finishAt: { value: Number.isFinite(t.end) ? t.end : -1000 },
     season: { value: season },
     region: { value: t.i },
+    bedAxis: { value: new T.Vector3(profile.dx,1,profile.dz).divideScalar(profile.spacing) },
+    stoneHue: { value: new T.Color(profile.stone).convertLinearToSRGB() },
     crossings: { value: new T.Vector2(t.first, t.period) },
     cape: { value: t.i === 2 },
     morning: { value: morning },
@@ -633,14 +778,22 @@ export function landscape(scene, t, season, period, lamp) {
     lampOrigin: { value: lamp?.position ?? new T.Vector3() },
     lampAim: { value: lamp?.target.position ?? new T.Vector3() },
     soil: { value: sediment() },
+    screeMap: { value: scree() },
     flash: { value: 0 },
     storm: { value: 0 },
+    rainRate: { value: 0 },
+    printTime: { value: 0 },
     wetness: { value: 0 },
+    pools: { value: 0 },
+    moisture: { value: 0 },
+    snowpack: { value: 0 },
     gust: { value: 0 },
     seconds: { value: 0 },
+    rainClock: { value: 0 },
     detail: { value: 2 },
     stone: { value: stone },
     sun: { value: sun },
+    beam: { value: 1 },
     sunset: { value: late },
     crankPhase: { value: 0 },
     brakePitch: { value: 0 },
@@ -674,9 +827,12 @@ export function landscape(scene, t, season, period, lamp) {
     lights: true,
     uniforms: { ...T.UniformsUtils.clone(T.UniformsLib.lights), ...uniforms },
     vertexShader:
-      `#include <shadowmap_pars_vertex>
+      `attribute float lineBias;
+       varying float ridingLine;
+       #include <shadowmap_pars_vertex>
        ` +
       vertexShader
+        .replace('V=uv;', 'V=uv;ridingLine=lineBias;')
         .replace(
           'P=(modelMatrix*vec4(position,1.)).xyz;',
           `P=(modelMatrix*vec4(position,1.)).xyz;
@@ -702,6 +858,8 @@ export function landscape(scene, t, season, period, lamp) {
     side: T.DoubleSide,
     shadowSide: T.BackSide,
   })
+  // Distant terrain shares this shader but has no bike tracks.
+  mat.defaultAttributeValues.lineBias = [0]
   const dome = new T.Mesh(
     new T.SphereGeometry(t.i >= 4 ? 24000 : 4400, 56, 30),
     new T.ShaderMaterial({
@@ -751,10 +909,18 @@ export function landscape(scene, t, season, period, lamp) {
     }
     uniforms.flash.value =
       season === 2 ? 0.22 * Math.exp(-Math.max(0, rider.time + rider.fall - rider.lightning) * 5) : 0
-    uniforms.storm.value = rider.intensity
-    uniforms.wetness.value = rider.wet
-    uniforms.gust.value = rider.gust
+    uniforms.printTime.value = printClock(rider)
+    uniforms.rainRate.value = season===2 ? precipitation(rider,season) : 0
+    uniforms.wetness.value = rider.filmWater ?? rider.wet
+    uniforms.pools.value = rider.pools ?? rider.wet
+    uniforms.moisture.value = rider.moisture ?? rider.wet
+    // The cloud bank clears more slowly than the last falling drops.
+    uniforms.storm.value = season===2 ? .78*uniforms.rainRate.value + .22*uniforms.moisture.value : rider.intensity
+    uniforms.snowpack.value = rider.snowpack ?? .52
+    uniforms.gust.value = windSpeed(rider,season)/3
     uniforms.seconds.value = rider.time + rider.fall
+    uniforms.rainClock.value = uniforms.seconds.value + (rider.rainDelay || 0)
+    uniforms.beam.value = night ? 1 : sunlight(stone.image.data, sun, season, uniforms.storm.value, uniforms.seconds.value, quality)
     uniforms.detail.value = quality
     uniforms.brakePitch.value = rider.pitch
     uniforms.crankPhase.value = rider.crank
@@ -767,10 +933,10 @@ export function landscape(scene, t, season, period, lamp) {
   function patch(points, r) {
     for (let i = 0; i < 2; i++) {
       const tip = i ? uniforms.rearPatch.value : uniforms.frontPatch.value
-      if (!points || (i ? r.pitch > 0.018 : r.pitch < -0.018) || Math.abs(t.bridge(points[i].y)) < 5.94)
+      if (!points || !groundContact(r,i,t,points[i].y))
         tip.z = -1
       else tip.set(points[i].x, points[i].y, scuff(r, i))
     }
   }
-  return { sun, update, printsMap, patch }
+  return { sun, beam: uniforms.beam, update, printsMap, patch }
 }

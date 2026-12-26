@@ -1,3 +1,5 @@
+import { windSpeed } from './wind.js'
+import { bends } from './lines.js'
 import * as T from 'three'
 import { crown } from './surface.js'
 import { random, railing } from './trail.js'
@@ -196,10 +198,11 @@ function arrival(world, t, mat, lit, night) {
   }
 }
 
-function quadcopter(world, mat, lit) {
+function quadcopter(world, mat, lit, listener) {
   const craft = group(world),
     body = build(craft, mat),
     lights = build(craft, lit)
+  listener.drone = craft
   body.oval(0, 0, 0, 0.15, 0.076, 0.211, ink)
   body.oval(0, 0.042, 0, 0.134, 0.059, 0.18, white)
   const rotors = group(craft)
@@ -237,7 +240,6 @@ function quadcopter(world, mat, lit) {
   return (r, t, time) => {
     const local = r.s % 320
     craft.visible = !!r.film && !r.fall && local > 0 && local < 145 && t.end - r.s + local > 175
-    r.dronePan = 0
     if (!craft.visible) return
     const side = (Math.floor(r.s / 320) + t.i) % 2 ? 1 : -1
     const approach = 1 - T.MathUtils.smoothstep(local, 1, 33)
@@ -249,7 +251,6 @@ function quadcopter(world, mat, lit) {
       t.y(r.s) + height,
       -r.s - distance,
     )
-    r.dronePan = (side * 5) / Math.max(5, Math.hypot(craft.position.x - r.x, distance, height))
     craft.lookAt(r.x, t.y(r.s) + height, -r.s)
     craft.rotateZ(side * (0.085 + 0.08 * Math.sin(1.6 * time)))
     camera.lookAt(r.x, t.y(r.s) + 1.15, -r.s)
@@ -260,7 +261,7 @@ function quadcopter(world, mat, lit) {
   }
 }
 
-export function course(world, t, period) {
+export function course(world, t, period, listener = {}) {
   const night = period === 3
   const mat = new T.MeshStandardMaterial({
     vertexColors: true,
@@ -271,8 +272,8 @@ export function course(world, t, period) {
   const lit = new T.MeshBasicMaterial({ vertexColors: true, toneMapped: false })
   const finish = Number.isFinite(t.end) ? arrival(world, t, mat, lit, night) : null
   const bridge = crossing(world, t, mat)
-  const sky = t.i === 4 ? gliders(world, mat, period) : skyLife(world, t, mat, period)
-  const drone = quadcopter(world, mat, lit)
+  const sky = t.i === 4 ? gliders(world, mat, period) : skyLife(world, t, mat, period, listener)
+  const drone = quadcopter(world, mat, lit, listener)
   const post = group(world),
     pole = build(post, mat)
   pole.rod([0, -0.41, 0], [0, 1.33, 0], 0.022, ink)
@@ -301,11 +302,41 @@ export function course(world, t, period) {
     paint.finish().castShadow = false
     return sign
   })
-  let marked
+  // First pair marks the decision, the older pair confirms each branch.
+  const gate = [0,1,2].map(kind => {
+    const board = group(world)
+    const paint = build(board,lit)
+    paint.rod([0,-.42,0],[0,1.19,0],.026,ink)
+    paint.box(0,1.08,0,.49,.49,.056,ink)
+    if (kind) paint.box(0,1.08,.035,.28,.28,.018,amber,Math.PI/4)
+    else paint.oval(0,1.08,.035,.18,.18,.022,0x16885d)
+    paint.box(0,1.08,.065,.036,.21,.012,white)
+    for (const side of [-1,1])
+      paint.box(side*.05,1.134,.065,.14,.036,.012,white,-side*.78)
+    if (kind===2) {
+      paint.box(0,.71,0,.49,.22,.056,ink)
+      paint.box(-.107,.687,.036,.138,.032,.012,white)
+      paint.box(.014,.724,.036,.14,.032,.012,white,.61)
+      paint.box(.151,.687,.036,.064,.032,.012,white)
+    }
+    paint.finish().castShadow = false
+    return board
+  })
+  let marked = null
   function markFork(s) {
     const f = t.upcoming(s - 4)
     if (marked === f) return
     marked = f
+    for (const [i,board] of gate.entries()) {
+      board.visible = !!f && (i===0 || i===(f.jump ? 2 : 1))
+      if (!board.visible) continue
+      const at = f.a + 4, row = t.section(at).split
+      const side = i ? f.side : -f.side
+      const width = i ? row.narrow : row.wide
+      const edge = side < 0 ? row.left : row.right
+      board.position.set(edge+side*.12,t.y(at)+crown(at,side,width),-at)
+      board.rotation.y = -Math.atan((t.x(at)-t.x(at-8))/8)
+    }
     for (const [i, sign] of signs.entries()) {
       sign.visible = !!f && (i < 2 || !!f.jump)
       if (!sign.visible) continue
@@ -339,30 +370,30 @@ export function course(world, t, period) {
     markFork(r.s)
     sky(r, clock, quality)
     drone(r, t, clock)
-    const first = Math.floor((r.s + 15) / 36)
-    for (let i = 0; i < flags.length; i++) {
-      const marker = flags[i],
-        s = (first + i) * 36 + 12
-      marker.visible =
-        s - r.s < 115 && s > r.s - 3 && s < t.end - 12 && Math.abs(t.bridge(s)) > 7 && !t.section(s).split
+    const turns = bends(t,r.s)
+    let next = 0
+    while (next < turns.length && turns[next].at < r.s - 3) next++
+    for (const marker of flags) {
+      const turn = turns[next++]
+      marker.visible = !!turn && turn.at-r.s < 115
       if (!marker.visible) continue
-      const dir = t.x(s + 14) > t.x(s) ? 1 : -1
-      // Anchor outside the shoulder. The chevron points back into the bend.
-      const side = -dir,
-        w = t.section(s).w
+      const {at:s, width:w} = turn
+      const side = -turn.side
       marker.position.set(t.x(s) + side * (w + 0.055), t.y(s) + crown(s, side, w), -s)
       marker.scale.x = side
+      marker.rotation.y = -Math.atan((t.x(s)-t.x(s-8))/8)
       const flag = marker.children[1]
-      flag.rotation.y = 0.29 * Math.sin(clock * 4 + s) + 0.34 * r.gust
+      flag.rotation.y = 0.29 * Math.sin(clock * 4 + s) + 0.34 * marker.scale.x * windSpeed(r,t.season)/3
       flag.rotation.z = 0.085 * Math.sin(clock * 6 + s)
     }
   }
 }
 
 // A gliding silhouette with separated primaries and a fan tail.
-function skyLife(world, t, mat, period) {
+function skyLife(world, t, mat, period, listener) {
   const bird = group(world),
     body = build(bird, mat)
+  listener.bird = bird
   body.oval(0, 0, 0.02, 0.115, 0.107, 0.38, 0x402920)
   body.oval(0, 0.045, -0.31, 0.077, 0.079, 0.129, 0x917050)
   body.rod([0, 0.038, -0.38], [0, 0.012, -0.493], 0.041, 0xc88c3c, 0.011)
@@ -448,17 +479,19 @@ function skyLife(world, t, mat, period) {
     const e = r.nature
     const age = e ? r.time + r.fall - e.at : 0
     bird.visible = period !== 3 && !!e?.bird && age >= 0 && age < 6
+    const gust = bird.visible ? windSpeed(r,t.season) : 0
     if (bird.visible) {
       const u = age - 1.47
-      const bank = e.side * (0.32 * Math.cos(u * 1.32) + 0.26 * Math.sin(u * 1.1))
-      const x = e.side * (-10.8 * u + 1.5)
+      // Sample the same world breeze as the pennants. No frame history on seeks.
+      const bank = .047*gust + e.side * (0.32 * Math.cos(u * 1.32) + 0.26 * Math.sin(u * 1.1))
+      const x = e.side * (-10.8 * u + 1.5) + .34*gust
       bird.position.set(
         t.x(e.s) + x,
         t.y(e.s) + 3.12 + 0.62 * u * u + 0.31 * Math.sin(2 * u),
         -e.s - 2 * u - 1.2 * u * u,
       )
       bird.rotation.set(0.04 + 0.105 * u, Math.atan2(e.side * 10.8, 2 + 2.4 * u), bank, 'YXZ')
-      const flap = 0.38 * Math.sin(14 * age) * Math.exp(-3.2 * (u - 1.14) ** 2)
+      const flap = (.31+.047*Math.abs(gust)) * Math.sin(14 * age) * Math.exp(-3.2 * (u - 1.14) ** 2)
       wings[0].rotation.z = -(0.09 + flap + 0.036 * Math.sin(4 * age))
       wings[1].rotation.z = 0.09 + flap + 0.036 * Math.sin(4 * age + 0.36)
       bird.scale.setScalar(T.MathUtils.smoothstep(age, 0, 0.42) * (1 - T.MathUtils.smoothstep(age, 4.5, 6)))
@@ -470,7 +503,7 @@ function skyLife(world, t, mat, period) {
       other.position.copy(bird.position)
       other.position.x+=e.side*rank*2.35
       other.position.y+=rank*.42+.45*Math.sin(age*2+i)
-      other.position.z+=side*rank*2.76-1
+      other.position.z+=side*rank*(2.76-.17*Math.abs(gust))-1
       other.rotation.copy(bird.rotation)
       other.rotation.z+=.16*Math.sin(age*3+i)
       other.scale.copy(bird.scale).multiplyScalar(.51+.07*rank)

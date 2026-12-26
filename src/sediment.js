@@ -1,5 +1,19 @@
 import * as T from 'three'
 import { random } from './trail.js'
+import { screeField, screeSize } from './scree.js'
+
+let flakes
+export function scree() {
+  if (flakes) return flakes
+  flakes = new T.DataTexture(screeField(),screeSize,screeSize)
+  flakes.wrapS = flakes.wrapT = T.RepeatWrapping
+  flakes.generateMipmaps = true
+  flakes.magFilter = T.LinearFilter
+  flakes.minFilter = T.LinearMipmapLinearFilter
+  flakes.anisotropy = 4
+  flakes.needsUpdate = true
+  return flakes
+}
 
 // Tileable clay cells and fractured gravel. Store height, cavity, chips and
 // material variation separately so their shadows move with the sun.

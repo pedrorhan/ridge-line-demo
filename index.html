@@ -8,40 +8,56 @@
     />
     <title>Sırt Hattı • MTB</title>
     <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="style.css?v=57" />
+    <link rel="stylesheet" href="style.css?v=63" />
     <script type="importmap">
       { "imports": {
+        "./src/lines.js": "./src/lines.js?v=64",
+        "./src/guidance.js": "./src/guidance.js?v=64",
         "./src/regions.js": "./src/regions.js?v=46",
-        "./src/ground.js": "./src/ground.js?v=48",
+        "./src/ground.js": "./src/ground.js?v=64",
+        "./src/sediment.js": "./src/sediment.js?v=64",
+        "./src/scree.js": "./src/scree.js?v=64",
         "./src/career.js": "./src/career.js?v=46",
         "./src/kit.js": "./src/kit.js?v=56",
-        "./src/dropbar.js": "./src/dropbar.js?v=52",
+        "./src/dropbar.js": "./src/dropbar.js?v=64",
         "three": "./vendor/three.module.min.js",
-        "./src/climate.js": "./src/climate.js?v=46",
-        "./src/ranges.js": "./src/ranges.js?v=46",
-        "./src/landmarks.js": "./src/landmarks.js?v=46",
-        "./src/babadag.js": "./src/babadag.js?v=46",
-        "./src/scrub.js": "./src/scrub.js?v=46",
-        "./src/nature.js": "./src/nature.js?v=46",
-        "./src/weather.js": "./src/weather.js?v=46",
-        "./src/audio.js": "./src/audio.js?v=55",
+        "./src/climate.js": "./src/climate.js?v=64",
+        "./src/ranges.js": "./src/ranges.js?v=64",
+        "./src/landmarks.js": "./src/landmarks.js?v=64",
+        "./src/babadag.js": "./src/babadag.js?v=64",
+        "./src/scrub.js": "./src/scrub.js?v=64",
+        "./src/nature.js": "./src/nature.js?v=64",
+        "./src/weather.js": "./src/weather.js?v=64",
+        "./src/audio.js": "./src/audio.js?v=64",
         "./src/support.js": "./src/support.js?v=46",
-        "./src/athlete.js": "./src/athlete.js?v=53",
-        "./src/race.js": "./src/race.js?v=46",
-        "./src/replay.js": "./src/replay.js?v=48",
-        "./src/lens.js": "./src/lens.js?v=46",
-        "./src/course.js": "./src/course.js?v=46",
-        "./src/scene.js": "./src/scene.js?v=58",
-        "./src/bike.js": "./src/bike.js?v=58",
-        "./src/contact.js": "./src/contact.js?v=46",
-        "./src/equipment.js": "./src/equipment.js?v=52",
-        "./src/prints.js": "./src/prints.js?v=46",
-        "./src/land.js": "./src/land.js?v=46",
-        "./src/basin.js": "./src/basin.js?v=46",
-        "./src/ridge.js": "./src/ridge.js?v=46",
+        "./src/athlete.js": "./src/athlete.js?v=64",
+        "./src/posture.js": "./src/posture.js?v=64",
+        "./src/sleeve.js": "./src/sleeve.js?v=64",
+        "./src/race.js": "./src/race.js?v=64",
+        "./src/coach.js": "./src/coach.js?v=64",
+        "./src/replay.js": "./src/replay.js?v=64",
+        "./src/lens.js": "./src/lens.js?v=64",
+        "./src/course.js": "./src/course.js?v=64",
+        "./src/scene.js": "./src/scene.js?v=64",
+        "./src/bike.js": "./src/bike.js?v=64",
+        "./src/contact.js": "./src/contact.js?v=64",
+        "./src/equipment.js": "./src/equipment.js?v=64",
+        "./src/prints.js": "./src/prints.js?v=64",
+        "./src/land.js": "./src/land.js?v=64",
+        "./src/basin.js": "./src/basin.js?v=64",
+        "./src/ridge.js": "./src/ridge.js?v=64",
         "./src/surface.js": "./src/surface.js?v=54",
         "./src/forks.js": "./src/forks.js?v=46",
-        "./src/trail.js": "./src/trail.js?v=56"
+        "./src/trail.js": "./src/trail.js?v=64",
+        "./src/acoustics.js": "./src/acoustics.js?v=64",
+        "./src/biome.js": "./src/biome.js?v=64",
+        "./src/director.js": "./src/director.js?v=64",
+        "./src/drivetrain.js": "./src/drivetrain.js?v=64",
+        "./src/feedback.js": "./src/feedback.js?v=64",
+        "./src/gps.js": "./src/gps.js?v=64",
+        "./src/storm.js": "./src/storm.js?v=64",
+        "./src/sunlight.js": "./src/sunlight.js?v=64",
+        "./src/wind.js": "./src/wind.js?v=64"
       } }
     </script>
   </head>
@@ -261,12 +277,13 @@
           <details><summary>İniş, viraj ve kestirmeler</summary>
             <p>Virajdan önce frenle. İki freni birlikte kullanabilirsin. Hızlı virajda S ile arka tekeri kaydır. Freni bırakıp ters yöne hafifçe dokunarak toparla.</p>
             <p>Hızlandığında J ile ön tekeri kaldır. K tuşunu basılı tutup bırakarak daha yükseğe sıçra. Havada J ve L ile bisikleti iniş eğimine paralel tut.</p>
-            <p>Gidondaki GPS yaklaşık 95 m ileriyi gösterir. Beyaz ok konumunu, yeşil çizgi ana parkuru, turuncu çizgi kestirmeyi gösterir. Köprü, sıçrama ve finiş haritada işaretlidir.</p>
+            <p>Gidondaki GPS yaklaşık 95 m ileriyi gösterir. Beyaz ok konumunu, yeşil çizgi ana parkuru, turuncu çizgi kestirmeyi gösterir. Büyük ok sıradaki virajı, üstündeki küçük ok onu izleyen dönüşü gösterir. Kavis simgesi üzerinden geçilebilen tümseği, oklu rampa boşluklu atlayışı gösterir. Köprü ve finiş de işaretlidir.</p>
+            <p>Viraj oku dönüş yönünü, yanındaki metre virajın en keskin noktasına kalan mesafeyi gösterir. Kırmızı ok ve çift aşağı işareti viraj öncesinde yavaşlamanı önerir. Zemin işaretinin yanındaki mesafe tehlikenin başlangıcını gösterir. Aşınmış iz geniş virajlarda dıştan içe kıvrılır. Kendi çizgini seçebilirsin.</p>
             <p>Yeşil daire geniş yolu, turuncu baklava kestirmeyi gösterir. Çizgili kazıklar arasında hızını koru ve düz atla.</p>
             <p>Açık taneler çakıl, koyu kahverengi çamur, kırık gri yüzey gevşek kayadır. Islak taş koyu mavi parlar. Kışın açık mavi buzda fren mesafesi uzar.</p>
           </details>
         </div>
-        <details><summary>Sürüş işaretleri</summary><div id="signs"></div></details>
+        <details><summary>Sürüş işaretleri</summary><p>Metreler viraja veya tehlikenin başlangıcına kalan mesafeyi gösterir. Küçük ok sonraki virajı, aşağı bakan çift ok yavaşlaman gerektiğini gösterir. Freni sen kontrol edersin.</p><div id="signs"></div></details>
         <details id="geography" hidden>
           <summary>Harita kaynağı</summary>
           <p>Arazi ve su sınırları Copernicus GLO-30 verisinden üretildi. Bisiklet parkuru kurgusaldır.</p>
@@ -280,27 +297,35 @@
         <p></p>
         <div id="runKit"></div>
         <div id="performance"></div>
+        <details id="analysis" hidden>
+          <summary>Sürüş analizi<span id="comparison"></span></summary>
+          <div id="breakdown"></div>
+        </details>
+        <div id="advice"></div>
         <button class="primary" id="again"></button
         >
         <button class="secondary" id="retry">Aynı etapta tekrar yarış</button>
-        <div id="clips"><button id="watch">▶ Son 5 saniye</button><button id="jump">▶ Sıçrama</button></div>
+        <div id="clips"><button id="highlights" hidden>▶ Etap özeti</button><button id="watch">▶ Son 5 saniye</button><button id="jump">▶ Sıçrama</button></div>
         <button class="secondary" id="pauseSettings">Ayarlar</button>
         <button class="secondary" id="home">Parkurlara dön</button>
       </div>
     </dialog>
     <div id="cinema" hidden>
       <div id="takeName" class="eyebrow">Sinematik tekrar</div>
-      <div id="filmKeys"><kbd>Boşluk</kbd> Oynat / duraklat <kbd>C</kbd> Kamera <kbd>V</kbd> Hız</div>
+      <div id="filmKeys"><kbd>Boşluk</kbd> Oynat / duraklat <kbd>C</kbd> Kamera <kbd>V</kbd> Hız <kbd>← →</kbd> Kare <kbd>H</kbd> Arayüz</div>
+      <div id="chapters" role="group" aria-label="Özet sahneleri" hidden></div>
       <div id="transport">
+        <span id="cueMark" aria-hidden="true" hidden></span>
         <input type="range" id="seek" min="0" step="0.001" aria-label="Tekrarda konum">
         <button id="play">Duraklat</button>
         <span id="elapsed"></span>
+        <button id="cue" aria-keyshortcuts="E" hidden></button>
         <button id="camera" aria-keyshortcuts="C">Takip</button>
         <button id="rate">0,7×</button>
         <button id="leave">Çık · Esc</button>
       </div>
     </div>
     <div id="loading">Dağ sırtı hazırlanıyor…</div>
-    <script type="module" src="src/game.js?v=58"></script>
+    <script type="module" src="src/game.js?v=64"></script>
   </body>
 </html>

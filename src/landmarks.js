@@ -1,14 +1,17 @@
+import { horizon, slopes } from './climate.js'
+import { biome } from './biome.js'
 import * as T from 'three'
 import { random } from './trail.js'
 
 // A single indexed mesh for all eroded stacks. The spires are scenic additions.
-function stacks(scene, t, ground) {
+function stacks(scene, t, ground, uniforms) {
   const rng = random(700 + t.i),
     positions = [],
     colours = [],
     triangles = []
   const fairy = t.i === 8,
     alpine = t.i === 11
+  const profile = biome(t.i)
   const colour = new T.Color()
   const sides = fairy ? 12 : 18
   function tower(x, y, z, r, h) {
@@ -27,9 +30,9 @@ function stacks(scene, t, ground) {
           [0.23, 1.14],
           [0.45, 0.85],
           [0.51, 0.92],
-          [0.81, 0.79],
-          [0.96, 0.73],
-          [1, 0.035],
+          [0.72, 0.69],
+          [0.87, 0.48],
+          [1, 0],
         ]
     const taper = Array.from({ length: sides }, () => 0.72 + 0.46 * rng())
     const tilt = (rng() - 0.5) * 0.22
@@ -38,21 +41,26 @@ function stacks(scene, t, ground) {
       const [level, radius] = rings[row]
       for (let i = 0; i < sides; i++) {
         const angle = (i * Math.PI * 2) / sides
-        const rad = radius * r * (taper[i] + 0.12 * rng())
+        const shoulder = Math.sin(3*angle+x*.04)+.45*Math.cos(5*angle+z*.032)
+        const tooth = Math.max(0,level-.45)*shoulder
+        const rad = radius * r * (taper[i] + .12*rng() + (fairy ? 0 : .49*tooth))
+        const noise = rng()
+        const rise = fairy ? .046*noise : row===6 ? 0 : .058*noise+.14*tooth
         positions.push(
           x + rad * Math.cos(angle) + tilt * r * level,
-          y + h * (level + (fairy ? 0.046 : 0.092) * rng()),
+          y + h * (level + rise),
           z + rad * Math.sin(angle) * 0.84,
         )
         colour.setHex(
-          fairy ? (row >= 4 ? 0x805344 : 0xf2c79c) : alpine ? 0xe5d2c4 : t.i === 9 ? 0x797369 : 0xcabaac,
+          fairy ? (row >= 4 ? 0x805344 : 0xf2c79c) : profile.stone,
         )
         colour.multiplyScalar((0.57 + 0.42 * rng()) * (row === 3 ? 0.76 : 1))
         colours.push(colour.r, colour.g, colour.b)
         if (row) {
           const k = base + row * sides + i,
             next = base + row * sides + ((i + 1) % sides)
-          triangles.push(k - sides, k, next, next, next - sides, k - sides)
+          if (fairy || row<6) triangles.push(k - sides, k, next)
+          triangles.push(next, next - sides, k - sides)
         }
       }
     }
@@ -74,32 +82,46 @@ function stacks(scene, t, ground) {
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
   g.setAttribute('color', new T.Float32BufferAttribute(colours, 3))
   g.setIndex(triangles)
-  g.computeVertexNormals()
-  const wall = new T.MeshLambertMaterial({ vertexColors: true, flatShading: true })
-  wall.onBeforeCompile = (shader) => {
-    shader.uniforms.localSeason = { value: t.season }
-    shader.vertexShader =
-      'varying vec3 stonePos;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n stonePos=position;')
-    shader.fragmentShader =
-      'uniform int localSeason; varying vec3 stonePos;\n' +
-      shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `
-      #include <color_fragment>
-      vec3 v=stonePos;
-      if(localSeason==3){
-        vec3 face=normalize(cross(dFdx(v),dFdy(v)));
-        float catchment=smoothstep(.14,.63,face.y+.09*sin(v.x+v.z));
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.87,.98),catchment);
-      }else if(localSeason==2)diffuseColor.rgb*=vec3(.8,.72,.64);
-      float seam=v.y+.13*v.x+.18*v.z+1.7*sin(.23*v.z+.08*v.x);
-      float crack=abs(sin(.096*v.x+.135*v.z+.1*sin(.3*seam)));
-      float beds=sin(seam*.57+.64*sin(.23*seam));
-      diffuseColor.rgb*=.91+.06*beds+.08*sin(seam*1.83)-.20*(1.-smoothstep(.01,.14,crack));
-    `,
-      )
-  }
+  // The same illumination, bed axis and airborne haze as the surrounding DEM.
+  const wall = new T.ShaderMaterial({
+    uniforms, vertexColors:true,
+    vertexShader: `
+      varying vec3 vRock, pigment;
+      void main(){
+        vRock=position;
+        pigment=sqrt(color);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader: `
+      varying vec3 vRock,pigment;
+      uniform sampler2D grain;
+      uniform int region,season;
+      uniform vec3 sun,haze;
+      uniform bool night,morning,sunset;
+      uniform float storm,flash,snowpack;
+      ${horizon}
+      ${slopes}
+      void main(){
+        vec3 n=normalize(cross(dFdx(vRock),dFdy(vRock)));
+        vec2 q=vRock.xz+vRock.y*vec2(.46,-.35);
+        float broad=texture2D(grain,q*.00019).r;
+        float grainValue=texture2D(grain,q*.0018).r;
+        float shear=dot(vRock.xz,vec2(.023,.037))+.86*broad+.21*grainValue;
+        float joint=(1.-smoothstep(.01,.105,abs(fract(shear)-.5)))*(1.-smoothstep(.05,.4,fwidth(shear)));
+        vec3 c=escarpment(vRock,n,pigment,broad,grainValue);
+        c*=.78+.29*broad+.17*grainValue-.24*joint;
+        if(season==3){
+          float deposit=smoothstep(.12,.65,n.y+.36*(broad-.5)+.24*(grainValue-.5)+.2*(snowpack-.5));
+          c=mix(c,vec3(.83,.89,.97),deposit);
+        }else if(season==2)c*=1.-.19*storm;
+        c*=.49+.65*max(0.,dot(n,sun))*daylight();
+        if(morning||sunset)c*=sunset?vec3(1.14,.787,.64):vec3(1.04,.913,.827);
+        if(night)c*=vec3(.147,.212,.344);
+        vec3 ray=vRock-cameraPosition;
+        float fog=1.-exp(-length(ray)*(.000119+.00014*storm));
+        gl_FragColor=vec4(mix(c,horizonLight(normalize(ray)),fog)+flash,1.);
+      }`,
+  })
   scene.add(new T.Mesh(g, wall))
 }
 
@@ -163,6 +185,6 @@ function balloons(scene) {
 }
 
 export function landmarks(scene, t, uniforms, ground) {
-  if ([6, 8, 9, 11].includes(t.i)) stacks(scene, t, ground)
+  if ([6, 8, 9, 11].includes(t.i)) stacks(scene, t, ground, uniforms)
   if (t.i === 8 && !uniforms.night.value) return balloons(scene)
 }

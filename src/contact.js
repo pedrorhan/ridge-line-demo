@@ -1,3 +1,5 @@
+import { windSpeed } from './wind.js'
+import { wheelCue } from './feedback.js'
 import { wheelSupport } from './support.js'
 import * as T from 'three'
 import { batch } from './batch.js'
@@ -109,7 +111,7 @@ function proxy() {
 export function contact(scene, t, season) {
   const { rig, tire, pedal, rear } = proxy(),
     n = 76,
-    rand = random(379),
+    liveRandom = random(379),
     pos = new T.BufferAttribute(new Float32Array(n * 3), 3),
     kind = new T.BufferAttribute(new Float32Array(n), 1),
     life = new T.BufferAttribute(new Float32Array(n), 1)
@@ -126,22 +128,32 @@ export function contact(scene, t, season) {
  void main(){
   alpha=life; dropType=kind;
   gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-  gl_PointSize=clamp(size*(kind>0.?.019:(.035+.12*(1.-life)))/max(.1,gl_Position.w),1.,110.);
+  float radius=kind==6.?.024+.078*(1.-life):kind==5.?.011:kind==2.?.027:kind>0.?.019:.035+.12*(1.-life);
+  gl_PointSize=clamp(size*radius/max(.1,gl_Position.w),1.,110.);
  }`,
     fragmentShader: `
  varying float alpha,dropType;
  void main(){
   vec2 d=gl_PointCoord-.5;
   if(alpha==0.||length(d)>.5)discard;
-  gl_FragColor=dropType==4.?vec4(.68,.86,.97,.7*alpha):dropType>0.?vec4(vec3(.45,.28,.15)*(.87+d.x),alpha):vec4(${season === 3 ? 'vec3(.85,.91,.98)' : season === 2 ? 'vec3(.62,.69,.76)' : 'vec3(1.,.805,.58)'},.31*alpha*(1.-smoothstep(.02,.50,length(d))));
+  if(dropType==6.){
+    gl_FragColor=vec4(.84,.91,1.,.58*alpha*(1.-smoothstep(.04,.5,length(d))));
+  }else if(dropType==5.){
+    if(abs(d.x)+abs(d.y)*.63>.34)discard;
+    gl_FragColor=vec4(.69,.91,1.,.82*alpha);
+  }else if(dropType>0.){
+    vec3 tint=dropType==4.?vec3(.68,.86,.97):dropType==2.?vec3(.30,.16,.085):
+      dropType==3.?vec3(.46,.42,.39):vec3(.55,.39,.24);
+    gl_FragColor=vec4(tint*(.94+.43*d.x-.28*d.y),alpha*(dropType==4.?.68:1.));
+  }else gl_FragColor=vec4(${season === 3 ? 'vec3(.85,.91,.98)' : season === 2 ? 'vec3(.62,.69,.76)' : 'vec3(1.,.805,.58)'},.31*alpha*(1.-smoothstep(.02,.50,length(d))));
  }`,
   })
   const particles = new T.Points(g, material)
   particles.frustumCulled = false
   scene.add(rig, particles)
   const velocity = Array.from({ length: n }, () => v())
+  const cues = [{ emit: 0 }, { emit: 0 }]
   let next = 0,
-    emit = 0,
     previous, lastTime = 0
   const anchor = v(),
     rotated = v()
@@ -149,8 +161,8 @@ export function contact(scene, t, season) {
   const steering = new T.Quaternion(),
     axis = v(0, Math.sin(headAngle), Math.cos(headAngle)),
     wheelPlane = new T.Quaternion().setFromAxisAngle(v(0, 1, 0), Math.PI / 2)
-  return (r, dt, q, yaw, height, roadHeight, daylight = true) => {
-    const { s, offset } = r,
+  return (r, dt, q, yaw, height, roadHeight, daylight = true, film = null) => {
+    const { s } = r,
       x = r.x,
       y = r.air?.y ?? t.y(s) + r.ground
     rig.visible = daylight && q > 0 && !r.fall
@@ -172,62 +184,90 @@ export function contact(scene, t, season) {
       rig.position.z -= 0.36 * Math.cos(yaw)
       align(rig, tire.position, rear, steering, roadHeight, r)
     }
-    const now = r.time + r.fall
-    if (previous !== r || now < lastTime || now-lastTime > .2) {
-      life.array.fill(0)
-      previous = r
-      emit = 0
-    }
-    lastTime = now
-    const { w, soft, center } = t.section(s, r.x),
-      edge = w - Math.abs(offset) < 0.26,
-      d = Math.sign(offset)
     material.uniforms.size.value = height
     const count = [16, 40, n][q]
     g.setDrawRange(0, count)
-    const frontWet = r.frontSoil === 2 || r.frontSoil === 4
-    const rearWet = r.rearSoil === 2 || r.rearSoil === 4
-    const spray = !r.fall && (frontWet || rearWet)
-    if (r.fall && r.fall < 0.19) emit += dt * 100
-    if (!r.fall && !r.air)
-      emit +=
-        150 * r.landing * dt +
-        68 * (r.skid || 0) * dt +
-        r.v *
-          dt *
-          (spray ? 14 : edge ? 9 + 40 * r.slip : season === 2 ? 2 + r.wet * 5 : soft ? 4.5 : 1.25) *
-          (q === 0 ? 0.4 : 1)
-    while (emit >= 1) {
-      emit--
-      const i = next++ % count,
-        chip = !spray && edge && rand() < 0.69
-      const back = rearWet && (!frontWet || rand() < .5)
-      const arm = back ? -.54 : .64
-      const z = spray ? arm * Math.cos(yaw) : chip ? .95 : .62 + rand() * .32
-      const origin = spray ? x + arm*Math.sin(yaw) : x + z*Math.tan(yaw)
-      pos.setXYZ(
-        i,
-        chip ? (center ?? t.x(s + z)) + d * (w + 0.055) : origin + (rand() - 0.5) * 0.23,
-        t.y(s + z) + r.ground + 0.03,
-        -s - z,
-      )
-      velocity[i].set(
-        chip ? d * (1 + rand() * 2) : 0.92 * r.v * Math.sin(yaw) + (rand() - 0.5) * 1.7,
-        spray ? 2.6+rand()*2 : chip ? 0.6 + rand() : 0.72 + rand() * 1.12,
-        -r.v * Math.cos(yaw) * (chip ? 0.94 : 0.92),
-      )
-      kind.setX(i, spray ? (back ? r.rearSoil : r.frontSoil) : chip ? 1 : 0)
-      life.setX(i, 1)
+    const now = r.time + r.fall
+    if (film?.spray || previous !== r || now < lastTime || now-lastTime > .2) {
+      life.array.fill(0)
+      next = 0
+      cues[0].emit = cues[1].emit = 0
     }
+    previous = r
+    lastTime = now
+    if (film?.spray) {
+      // Anchor emission to tape samples, never to playback rate or seek order.
+      film.spray(film.at, (frame, step, index) => {
+        const randomAt = random(379 ^ Math.imul(index, 0x9e3779b1))
+        cues[0].emit = randomAt()
+        cues[1].emit = randomAt()
+        simulate(frame,step,q,count,roadHeight,randomAt)
+      })
+    } else simulate(r,dt,q,count,roadHeight,liveRandom)
+    pos.needsUpdate = life.needsUpdate = kind.needsUpdate = true
+  }
+  function simulate(r,dt,q,count,roadHeight,rand) {
+    const {s,offset,heading:yaw} = r
+    const { w, soft, center } = t.section(s, r.x),
+      edge = w - Math.abs(offset) < 0.26,
+      d = Math.sign(offset)
+    const dx = Math.sin(yaw), ds = Math.cos(yaw)
+    for (let wheel = 0; wheel < 2; wheel++) {
+      const cue = wheelCue(cues[wheel], r, t, wheel)
+      const crash = !wheel && r.fall > 0 && r.fall < .19
+      if (!crash && (!cue.down || cue.deck)) {
+        cue.emit = 0
+        continue
+      }
+      const loose = cue.type === 1 || cue.type === 3
+      const mud = cue.type === 2
+      const density = cue.ice ? .2 : cue.powder ? 8*cue.powder : edge ? 9 + 40 * r.slip : mud ? 12 : loose ? 6 : soft ? 4.5 : 1.25
+      // Split the original pool across contacts. A lifted wheel cannot shed terrain.
+      const rate = crash ? 100 : (cue.ice ? 16 : 75) * r.landing + r.v *
+        (.5 * density + 6 * cue.water + 4 * cue.slip + 2 * cue.hit + (mud ? 0 : 2*cue.clay))
+      cue.emit += dt * rate * (q === 0 ? .4 : 1)
+      while (cue.emit >= 1) {
+        cue.emit--
+        const i = next++ % count
+        const water = cue.water > 0 && rand() < cue.water
+        const clay = mud || (cue.clay > 0 && rand() < .52*cue.clay)
+        const chip = !water && !clay && !cue.powder && !cue.ice && edge && rand() < .69
+        const kindId = cue.ice ? 5 : clay ? 2 : water ? 4 : cue.powder ? 6 :
+          chip ? 1 : loose && rand() < .45 + .5 * cue.slip ? cue.type : 0
+        const side = rand() < .5 ? -1 : 1
+        const px = chip ? (center ?? t.x(cue.s)) + d * (w + .055) : cue.x + side * rand() * .065
+        const py = chip || crash ? t.y(cue.s) + r.ground : roadHeight(px, cue.s)
+        pos.setXYZ(i, px, py + .035, -cue.s)
+        const spread = clay ? .85 : water ? 1.8 : cue.powder ? 1.42 : .8
+        const lateral = chip ? d * (1 + rand() * 2) :
+          side * spread * (.32 + rand()) + cue.slip * T.MathUtils.clamp(r.side, -2.5, 2.5)
+        const forward = r.v * (.92 - .32 * cue.slip - (kindId ? .12 : 0))
+        const rise = (clay ? 1.12 : water ? 1.72 : cue.ice ? .22 : .65)
+          + rand() * (cue.ice ? .42 : .96) + .65 * cue.hit + .57 * cue.slip
+        velocity[i].set(dx * forward + ds * lateral, rise, -ds * forward + dx * lateral)
+        kind.setX(i, kindId)
+        life.setX(i, 1)
+      }
+    }
+    // Every flake in a recorded step sees the same gust and drag.
+    let breeze, drag
     for (let i = 0; i < count; i++) {
       const a = life.getX(i)
       if (!a) continue
       const u = velocity[i]
-      const solid = kind.getX(i) > 0
-      u.y -= (solid ? 9.81 : 1.4) * dt
+      const type = kind.getX(i)
+      const solid = type > 0 && type !== 6
+      if (type === 6) {
+        if (breeze === undefined) {
+          breeze = windSpeed(r,season)
+          drag = Math.exp(-dt*2.6)
+        }
+        u.x += (breeze-u.x)*dt*2.6
+        u.z *= drag
+      }
+      u.y -= (solid ? 9.81 : type === 6 ? 3.8 : 1.4) * dt
       pos.setXYZ(i, pos.getX(i) + u.x * dt, pos.getY(i) + u.y * dt, pos.getZ(i) + u.z * dt)
-      life.setX(i, Math.max(0, a - dt * (solid ? 1.6 : 2.9)))
+      life.setX(i, Math.max(0, a - dt * (type === 5 ? 5 : solid ? 1.9 : 2.9)))
     }
-    pos.needsUpdate = life.needsUpdate = kind.needsUpdate = true
   }
 }

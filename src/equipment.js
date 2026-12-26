@@ -1,15 +1,29 @@
 import * as T from 'three'
 import { random } from './trail.js'
 
+// Keep the kit's original finish, even after a seek or a switch to a dry race.
+export function rainFinish(hard,cloth) {
+  const materials = [...hard,...cloth]
+  const dry = materials.map(m=>m.roughness)
+  return r => {
+    for (let i=0;i<materials.length;i++) {
+      const film = i<hard.length ? .42*(r.filmWater || 0) : .19*(r.moisture || 0)
+      materials[i].roughness = dry[i]*(1-film)
+    }
+  }
+}
+
 // Packed roughness and height swatches in local UVs. Mipmaps filter the
 // weave and knurl as the bar rolls away from the camera.
-export function finish(material, kind) {
+// Only four pixel patterns exist. Keep colour, mud and wetness on the
+// individual materials, and share the read-only texture across both rigs.
+const swatches = new Map()
+function swatch(twill, rubber, alloy) {
+  const key = twill ? 'weave' : rubber ? 'rubber' : alloy ? 'metal' : 'base'
+  if (swatches.has(key)) return swatches.get(key)
   const rng = random(515),
     size = 256,
     data = new Uint8Array(size * size * 4)
-  const twill = kind === 'finger' || kind === 'cuff' || kind === 'cloth' || kind === 'glove',
-    rubber = kind === 'grip' || kind === 'tyre',
-    alloy = kind === 'brushed'
   const tau = Math.PI * 2
   for (let j = 0; j < size; j++) {
     const streak = rng() - 0.5
@@ -41,6 +55,15 @@ export function finish(material, kind) {
   map.minFilter = T.LinearMipmapLinearFilter
   map.repeat.set(twill ? 3 : 2, twill ? 2 : 1)
   map.needsUpdate = true
+  swatches.set(key, map)
+  return map
+}
+
+export function finish(material, kind) {
+  const twill = kind === 'finger' || kind === 'cuff' || kind === 'cloth' || kind === 'sleeve' || kind === 'glove',
+    rubber = kind === 'grip' || kind === 'tyre',
+    alloy = kind === 'brushed'
+  const map = swatch(twill, rubber, alloy)
   material.bumpMap = material.roughnessMap = map
   material.bumpScale = twill ? 0.0018 : rubber ? 0.0026 : 0.00062
   material.customProgramCacheKey = () => kind
@@ -109,6 +132,17 @@ export function finish(material, kind) {
        diffuseColor.rgb+=vec3(.075,.057,.035)*(1.-smoothstep(.112,.133,panelEdge));
        diffuseColor.rgb+=vec3(.14,.12,.08)*step(.45,fract(vRoughnessMapUv.y*11.))*(1.-smoothstep(.002,.011,abs(lengthwise-.685)));
       `
+        : kind === 'sleeve'
+          ? `
+       vec2 arm=vRoughnessMapUv/vec2(3.,2.);
+       float inset=abs(arm.x-.75)-.09+.045*sin(arm.y*5.);
+       float piping=1.-smoothstep(.001,.008,abs(inset));
+       diffuseColor.rgb*=.54+.46*smoothstep(-.006,.006,inset);
+       diffuseColor.rgb+=vec3(.19,.22,.19)*piping;
+       float trim=arm.y+.42*abs(arm.x-.75);
+       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.48,.112,.038),1.-smoothstep(.026,.031,abs(trim-.68)));
+       diffuseColor.rgb+=vec3(.56,.49,.37)*(1.-smoothstep(.004,.009,abs(trim-.725)));
+    `
         : kind === 'cuff'
           ? `
        float band=vRoughnessMapUv.y*.5;
@@ -122,11 +156,17 @@ export function finish(material, kind) {
           ? `
      vec2 panel=vRoughnessMapUv/vec2(3.,2.);
      float across=abs(panel.x-.75);
-     float seam=panel.y-.56+.39*across+.055*cos(across*23.);
+     float seam=panel.y-.6+.39*across+.055*cos(across*23.);
      float pad=smoothstep(-.018,.003,seam)*(1.-smoothstep(.16,.21,across));
      diffuseColor.rgb*=1.-.43*pad;
      float thread=(1.-smoothstep(.002,.011,abs(seam+.028)))*step(.32,fract(panel.x*51.));
      diffuseColor.rgb+=vec3(.28,.235,.164)*thread;
+     // Four flexible guards leave channels between the knuckles.
+     vec2 cell=vec2(fract((panel.x-.75)*14.)-.5,(panel.y-.508+across*.23)*10.);
+     float ridge=max(abs(cell.x)-.32,abs(cell.y)-.59);
+     float guard=(1.-smoothstep(-.06,.08,ridge))*(1.-smoothstep(.132,.143,across));
+     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.023,.026,.028),guard*.89);
+     diffuseColor.rgb+=vec3(.39,.19,.06)*guard*(1.-smoothstep(.04,.15,abs(cell.y+.27)));
      float badge=max(across-.054,abs(panel.y-.334)-.078);
      diffuseColor.rgb*=.32+.68*smoothstep(-.004,.004,badge);
      float accent=abs(panel.y-.34+1.15*across);
@@ -181,16 +221,59 @@ export function garment(side, rings, folds = 0, forward = false) {
   geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   geo.setIndex(idx)
   geo.computeVertexNormals()
+  closeRings(geo, steps)
+  return geo
+}
+
+// UVs split the closing vertices. Lighting must still cross that split.
+export function closeRings(geo, steps) {
   const normals = geo.attributes.normal,
     a = new T.Vector3(),
     b = new T.Vector3()
-  for (let i = 0; i <= segments; i++) {
-    const k = i * (steps + 1)
+  for (let k = 0; k < normals.count; k += steps + 1) {
     a.fromBufferAttribute(normals, k)
       .add(b.fromBufferAttribute(normals, k + steps))
       .normalize()
     normals.setXYZ(k, a.x, a.y, a.z)
     normals.setXYZ(k + steps, a.x, a.y, a.z)
   }
-  return geo
+}
+
+// Bake fold positions and their matching normals once. End rings stay sewn
+// to cuffs and joint caps. Both the replay and the cockpit use the same clock.
+export function foldPanel(mesh, steps, zone) {
+  const geo = mesh.geometry
+  const target = geo.clone()
+  const p = target.attributes.position
+  const rings = p.count/(steps+1)
+  const centre = new T.Vector3(), v = new T.Vector3()
+  for (let j=1; j<rings-1; j++) {
+    const start = j*(steps+1), t = j/(rings-1)
+    centre.set(0,0,0)
+    for (let i=0;i<steps;i++) centre.add(v.fromBufferAttribute(p,start+i))
+    centre.divideScalar(steps)
+    const band = zone==='thigh' ? .57 : zone==='cuff' ? .68 : .18
+    const weight = Math.exp(-((t-band)**2)/.038)*Math.min(1,12*t,12*(1-t))
+    for (let i=0;i<=steps;i++) {
+      const a = i/steps*Math.PI*2
+      const crease = Math.sin(46*t+2.8*Math.sin(a)+1.3*Math.cos(3*a)+1.12*Math.cos(14*t+a))
+      const depth = zone==='thigh' ? .046 : zone==='knee' ? .05 : .077
+      v.fromBufferAttribute(p,start+i).sub(centre)
+      const gather = .69+.31*Math.cos(2*a+4*t)
+      v.multiplyScalar(1+weight*depth*crease*gather).add(centre)
+      p.setXYZ(start+i,v.x,v.y,v.z)
+    }
+  }
+  target.computeVertexNormals()
+  closeRings(target,steps)
+  geo.morphAttributes.position = [p]
+  geo.morphAttributes.normal = [target.attributes.normal]
+  mesh.updateMorphTargets()
+  return amount => { mesh.morphTargetInfluences[0] = T.MathUtils.clamp(amount,0,1) }
+}
+
+export function flutter(r,side=0) {
+  const wind = Math.min(1,(r.v||0)/18)*(1-.64*(r.moisture||0))
+  const t = (r.time||0)+(r.fall||0)
+  return wind*(.43+.23*Math.sin(16*t+side)+.14*Math.sin(23*t-2*side))
 }

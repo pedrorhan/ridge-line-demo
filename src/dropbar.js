@@ -31,7 +31,8 @@ export function dropBar(parent, { carbon, alloy, rubber, hands }) {
       [.237,-.011,-.081],[.246,-.051,-.104],[.26,-.096,-.09],
       [.276,-.122,-.042],[.285,-.126,.024],[.292,-.132,.091]],.0175,tape,parent,88)
     oval([.292,-.132,.091],[.018,.018,.008],carbon)
-    tube([[.221,0,-.061],[.213,-.025,-.116],[.111,-.067,-.132],[.03,-.108,-.05],[0,-.15,.004]],.0036,rubber)
+    // Route the outer housing around the side of the race plate.
+    tube([[.221,0,-.061],[.213,-.025,-.116],[.139,-.067,-.075],[.109,-.099,-.009],[0,-.15,.004]],.0036,rubber)
     tube([[.231,-.009,-.062],[.232,.004,-.087],[.233,.018,-.112],[.233,.044,-.119]],.0205,rubber)
     // Sculpt the raised hood around the hinge, tapering towards the palm.
     const hood=new T.Shape()
@@ -51,6 +52,7 @@ export function dropBar(parent, { carbon, alloy, rubber, hands }) {
     oval([.252,.009,-.12],[.003,.006,.006],alloy)
     const blade=new T.Group()
     parent.add(blade)
+    blade.name = "lever"+side
     blade.position.copy(point([.234,.009,-.12]))
     pivots.push(blade)
     tube([[0,0,0],[.006,-.02,-.019],[.011,-.055,-.022],[.021,-.109,-.018],
@@ -63,8 +65,8 @@ export function dropBar(parent, { carbon, alloy, rubber, hands }) {
       // Keep the palm above the rubber hood, with the web of the thumb
       // against its raised nose. The wrist follows the forearm axis.
       const shell=(rings,mat,fold)=>add(garment(side,rings,fold,true),mat)
-      shell([[.59,.13,.59,.1,.092],[.402,.093,.31,.077,.068],
-        [.308,.059,.137,.058,.052],[.272,.047,.036,.038,.035]],jacket,.8)
+      hands.sleeve(shell([[.59,.13,.59,.1,.092],[.402,.093,.31,.077,.068],
+        [.308,.059,.137,.058,.052],[.272,.047,.036,.038,.035]],jacket,.8),side,.272,.047,.036)
       shell([[.301,.056,.116,.052,.045],[.296,.054,.104,.062,.055],
         [.281,.049,.065,.052,.047],[.271,.046,.036,.046,.043],
         [.267,.045,.027,.036,.032]],cuff,.1)

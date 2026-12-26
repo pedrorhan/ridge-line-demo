@@ -81,9 +81,11 @@ export function lens() {
     return mode
   }
   function cinema(camera, aspect, fov) {
-    camera.aspect = aspect
-    camera.fov = fov
-    camera.updateProjectionMatrix()
+    if (camera.aspect !== aspect || camera.fov !== fov) {
+      camera.aspect = aspect
+      camera.fov = fov
+      camera.updateProjectionMatrix()
+    }
     const f = 1 / Math.tan((fov * Math.PI) / 360)
     framing.value.set(0, 0)
     sensor.value.set(f / aspect, f, 0, 0)

@@ -1,5 +1,6 @@
-import { navigation } from './gps.js?v=58'
-import { finish, garment } from './equipment.js'
+import { posture } from './posture.js'
+import { navigation } from './gps.js'
+import { foldPanel, flutter, rainFinish, finish, garment } from './equipment.js'
 import { painter, modelIndex, handlebars, barIndex } from './kit.js'
 import { dropBar } from './dropbar.js'
 import * as T from 'three'
@@ -39,7 +40,7 @@ export function bike() {
     orange = paint(0xc48235, 0.56, 0.39),
     glove = finish(paint(0x695740, 0, 0.94), 'glove'),
     fabric = finish(paint(0x62523f, 0, 0.98), 'cloth'),
-    jacket = finish(paint(0x2d4143, 0, 0.98), 'cloth'),
+    jacket = finish(paint(0x2d4143, 0, 0.98), 'sleeve'),
     cuff = finish(paint(0x282c30, 0, 0.93), 'cuff'),
     gold = paint(0xba8038, 0.77, 0.28)
   const framePaint = finish(paint(0x222c34,.55,.38),'carbon')
@@ -74,6 +75,23 @@ export function bike() {
     )
   }
   const controls = []
+  const body = {}
+  // Rotate the sleeve about the wrist, leaving glove and brake linkage on the grip.
+  function sleeve(mesh, side, x, y, z) {
+    const wrist = new T.Group()
+    wrist.position.set(side * x, y, z)
+    mesh.parent.add(wrist)
+    wrist.add(mesh)
+    mesh.position.copy(wrist.position).negate()
+    const crease = foldPanel(mesh,32,'cuff')
+    controls.push((r) => {
+      const flex = .09*body.bend+.048*body.brace+.046*body.tuck+.06*body.flex+.025*body.shift+
+        .018*body.recoil+.014*body.heave-.011*side*body.stroke
+      crease(.13+2.8*flex+.56*flutter(r,side)+.12*side*body.turn)
+      wrist.rotation.set(-flex, side * flex + .055 * body.turn + .022*body.gaze,
+        side * .42 * flex + .06 * body.turn - .038 * body.balance)
+    })
+  }
   const fingerFabric = finish(paint(0x483f33, 0, 0.92), 'finger')
   // Dropouts sit ahead of the steering axis, not on its centreline.
   const hub = new T.Group()
@@ -205,8 +223,14 @@ export function bike() {
     }
     rod(p(0.48, -0.286, 0.079), p(0.48, -0.285, 0.098), 0.013, alloy)
     rod(p(0.48, -0.286, 0.098), p(0.48, -0.285, 0.1), 0.006, rubber)
+    // Reservoir cap, bleed screw and reach adjuster stay on the grip.
+    part(new T.BoxGeometry(.084,.035,.058),coal,p(.492,-.265,.036)).rotation.z=d*.14
+    rod(p(.492,-.254,.034),p(.492,-.242,.034),.022,alloy)
+    rod(p(.492,-.242,.034),p(.492,-.239,.034),.014,rubber)
+    rod(p(.537,-.232,-.027),p(.537,-.232,-.018),.014,orange)
+    part(new T.CylinderGeometry(.007,.007,.004,6),rubber,p(.537,-.232,-.018)).rotation.x=Math.PI/2
     const shell = (rings, mat, ripple) => part(garment(d, rings, ripple), mat, [0, 0, 0])
-    shell(
+    sleeve(shell(
       [
         [1.65, -1.32, 0.968, 0.225, 0.218],
         [1.25, -0.886, 0.652, 0.18, 0.16],
@@ -216,7 +240,7 @@ export function bike() {
       ],
       jacket,
       1,
-    )
+    ), d, .87, -.48, .308)
     shell(
       [
         [0.965, -0.576, 0.382, 0.126, 0.116],
@@ -349,6 +373,12 @@ export function bike() {
     [0, 0, 0.026],
     computer,
   )
+  for (const side of [-1,1]) {
+    for (const y of [-.028,.028])
+      part(new T.BoxGeometry(.009,.03,.017),coal,[side*.091,y,.003],computer)
+    rod([side*.042,-.062,.021],[side*.064,-.062,.021],.0026,orange,.0026,computer)
+  }
+  batch(computer)
   const xc = new T.Group(), dh = new T.Group()
   steering.add(xc,dh)
   xc.visible = dh.visible = false
@@ -367,7 +397,7 @@ export function bike() {
   drops.rotation.x = pitch
   drops.scale.setScalar(2.32)
   steering.add(drops)
-  const drop = dropBar(drops,{carbon:coal,alloy,rubber,hands:{glove,fingerFabric,cuff,jacket}})
+  const drop = dropBar(drops,{carbon:coal,alloy,rubber,hands:{glove,fingerFabric,cuff,jacket,sleeve}})
   drops.visible = false
   controls.push(drop.brake)
   for (const tube of tubes) batch(tube)
@@ -404,8 +434,8 @@ export function bike() {
     return (r, depth) => {
       const rise = side * Math.sin(r.crank)
       leg.position.set(
-        side * (0.235 + 0.022 * rise),
-        -0.531 + 0.125 * rise - 0.135 * r.pitch,
+        side * (.235+.022*rise-.014*Math.max(0,-side*body.stroke))+.017*body.turn+.011*body.balance,
+        -.531+.125*rise-.135*r.pitch+.023*body.bend-.018*body.heave,
         depth - 0.565 + 0.044 * side * Math.cos(r.crank),
       )
       leg.rotation.z = side * 0.18 - r.lean * 0.27
@@ -416,6 +446,7 @@ export function bike() {
   const flatBrace = hose([[-.335,-.392,.035],[-.271,-.319,.034],
     [0,-.312,.034],[.271,-.319,.034],[.335,-.392,.035]],.016,alloy)
   flatBrace.visible=false
+  const rainResponse = rainFinish([tyrePaint, framePaint, coal, barPaint, rubber, alloy], [fingerFabric, glove, jacket, fabric, cuff, guard])
   function colorize(kit=[]) {
     tintKit(kit)
     const model = modelIndex(kit)
@@ -438,13 +469,18 @@ export function bike() {
     brace.visible=!!kit[7] && style!==1 && !drops.visible
     flatBrace.visible=!!kit[7] && style===1
   }
-  function update(r, dt, aspect, shake, mode, route, night) {
+  function update(r, dt, aspect, shake, mode, route, night, head, pose) {
+    if (pose) Object.assign(body,pose)
+    else posture(body,r,route)
+    cam.rotation.set(head.pitch, -head.yaw, head.roll, 'YXZ')
+    cam.position.x = head.lateral
+    rainResponse(r)
     tyrePaint.userData.mud.value = r.frontDirt
-    fingerFabric.userData.mud.value = r.dirt
-    framePaint.userData.mud.value = glove.userData.mud.value = coal.userData.mud.value = r.dirt
+    fingerFabric.userData.mud.value = glove.userData.mud.value = r.handDirt || 0
+    framePaint.userData.mud.value = coal.userData.mud.value = r.dirt
     const portrait = T.MathUtils.smoothstep(1.45 - aspect, 0, 1)
     const wide = Math.max(aspect - 1.65, 0)
-    cam.position.z = [1.24, 1.09, 1.015][mode] + portrait * 0.55 + 0.29 * wide
+    cam.position.z = [1.24, 1.09, 1.015][mode] + portrait * 0.55 + 0.29 * wide - head.forward
     for (const animate of knees) animate(r, cam.position.z)
     const pumping = shake * Math.min(1, r.cadence / 4)
     const tumble = T.MathUtils.smoothstep(r.fall, 0, 0.82)
@@ -459,15 +495,15 @@ export function bike() {
       [0, -0.006, 0.031][mode] -
       portrait * 0.89 +
       0.043 * wide +
-      Math.sin(13 * r.s) * shake * 0.006 -
+      (-head.lift) -
       0.3 * r.compression - .24*r.rearShock
     root.rotation.z =
       -r.dir * tumble * 0.38 +
       0.041 * pumping * Math.sin(r.crank) -
       r.lean * 0.46 +
-      Math.sin(1.4 * r.s) * shake * 0.009
+      shake * .035 * body.balance
     for (const animate of controls) animate(r)
-    pivot.quaternion.setFromAxisAngle(axis, -r.bar + .009*shake*r.grit*Math.sin(11*r.s))
+    pivot.quaternion.setFromAxisAngle(axis, -r.bar)
     lowers.position.copy(axis).multiplyScalar(r.compression)
     wheel.rotation.x = -(r.travel / 0.365) % (Math.PI * 2)
     if (drawMap(route, r, night)) map.needsUpdate = true

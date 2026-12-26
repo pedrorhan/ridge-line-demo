@@ -1,3 +1,6 @@
+import { shot } from './director.js'
+import { positionSun } from './sunlight.js'
+import { helmetMotion, posture } from './posture.js'
 import { rockfall } from './nature.js'
 import { bikeSupport } from './support.js'
 import { athlete } from './athlete.js'
@@ -15,8 +18,10 @@ export function createView(canvas) {
   renderer.autoClear = false
   renderer.shadowMap.type = T.PCFSoftShadowMap
   const optics = lens()
+  const followHead = helmetMotion(), pose = {}
   const cockpit = bike(),
     cam = new T.PerspectiveCamera(75, 1, 0.048, 5200)
+  const listener = { camera:cam }
   optics.bind(cockpit.scene)
   const pmrem = new T.PMREMGenerator(renderer),
     room = new RoomEnvironment()
@@ -24,6 +29,8 @@ export function createView(canvas) {
   room.dispose()
   pmrem.dispose()
   let needsBinding, updateCourse, world, land, t, key, q, ratio, updateContact
+  const sunRight = new T.Vector3(), sunUp = new T.Vector3()
+  const viewInverse = new T.Quaternion()
   let lamp, particles, stones
   const cockpitLights = cockpit.scene.children.filter((o) => o.isLight && o !== cockpit.key)
   const intensities = cockpitLights.map((o) => o.intensity)
@@ -67,12 +74,13 @@ export function createView(canvas) {
     updateContact = contact(world, t, season)
     key = new T.DirectionalLight([0xffd0a0, 0xffebcf, 0xffab73, 0x9cbfff][period], night ? 0.23 : 2.42)
     key.castShadow = !night
+    sunRight.crossVectors(key.shadow.camera.up, land.sun).normalize()
+    sunUp.crossVectors(land.sun, sunRight)
     Object.assign(key.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 0.1, far: 85 })
     key.shadow.camera.updateProjectionMatrix()
-    key.shadow.bias = -0.00042
-    key.shadow.normalBias = 0.018
     world.add(key, key.target, new T.HemisphereLight(0xe7f5ff, 0xce8a68, night ? 0.19 : 1.6))
-    updateCourse = course(world, t, period)
+    listener.bird = null
+    updateCourse = course(world, t, period, listener)
     configure(quality)
   }
   // Limit fragment cost on Retina/4K displays. Only sustained misses trigger
@@ -106,6 +114,9 @@ export function createView(canvas) {
     renderer.toneMapping = q ? T.ACESFilmicToneMapping : T.NoToneMapping
     renderer.shadowMap.enabled = q > 0
     const size = q === 2 ? 2048 : 1024
+    const texel = 26 / size
+    key.shadow.bias = -.85 * texel / (key.shadow.camera.far - key.shadow.camera.near)
+    key.shadow.normalBias = .85 * texel
     if (key.shadow.mapSize.x !== size) {
       key.shadow.map?.dispose()
       key.shadow.map = null
@@ -134,11 +145,18 @@ export function createView(canvas) {
         depthWrite: false,
         uniforms: { fade: { value: 0 } },
         vertexShader: `
+          #include <common>
+          #include <morphtarget_pars_vertex>
           varying float rim;
           void main(){
-            vec4 p=modelViewMatrix*vec4(position,1.);
-            rim=1.-abs(dot(normalize(normalMatrix*normal),normalize(p.xyz)));
-            gl_Position=projectionMatrix*p;
+            #include <morphinstance_vertex>
+            #include <beginnormal_vertex>
+            #include <morphnormal_vertex>
+            #include <defaultnormal_vertex>
+            #include <begin_vertex>
+            #include <morphtarget_vertex>
+            #include <project_vertex>
+            rim=1.-abs(dot(normalize(transformedNormal),normalize(mvPosition.xyz)));
           }`,
         fragmentShader: `
           uniform float fade;
@@ -157,11 +175,10 @@ export function createView(canvas) {
       optics.bind(ghost.root)
     }
     if (!ghost.root.parent) world.add(ghost.root)
-    ghost.root.visible = true
     tint.uniforms.fade.value =
       T.MathUtils.smoothstep(lead, 1.4, 4) * (1 - T.MathUtils.smoothstep(lead, 30, 40))
     ghost.colorize(g.kit)
-    ghost.pose(g, t, g.x, t.y(g.s) + g.ground, g.s, 0, 0, false, roadHeight)
+    ghost.pose(g, t, g.x, g.air?.y ?? t.y(g.s) + g.ground, g.s, 0, 0, false, roadHeight)
   }
   // Keep the near plane clear even when roll, pitch or a replay orbit
   // moves the lens onto the uphill side of the falling bike.
@@ -174,11 +191,16 @@ export function createView(canvas) {
     )
     cam.position.y = Math.max(cam.position.y, surface + 0.36)
   }
+  const focus = new T.Vector3(), hips = new T.Vector3(), midpoint = new T.Vector3()
   function draw(r, prefs, dt, film = null, rival = null, fly = 0) {
-    if (ghost) ghost.root.visible = false
     const crash = r.fall>.23 && !!r.body && !film
     const approach = fly > 0.001
-    if (model) model.root.visible = !!film || approach || crash
+    const lead = rival && rival.s - r.s
+    const showGhost = !film && !crash && !approach && lead > 1.4 && lead < 40
+    // Hidden descendants still update their matrices in Three.js. Keep the
+    // external rider reusable, but off the world graph during cockpit rides.
+    if (model && !film && !approach && !crash) model.root.removeFromParent()
+    if (ghost && !showGhost) ghost.root.removeFromParent()
     const { s, fall: f } = r,
       shake = prefs.shake ? Math.min(1, r.v / 9) : 0
     // Roll across the line without adding to the recorded distance or time.
@@ -234,17 +256,20 @@ export function createView(canvas) {
     stones(r, q)
     particles(r, t.y(r.s), q)
     roadHeight = land.update(s, q, r)
+    if (!lamp) {
+      const direct = .42 + .58 * land.beam.value
+      key.intensity = 2.42 * direct
+      cockpit.key.intensity = (q ? 3.2 : 2.75) * direct
+    }
     if (needsBinding) {
       optics.bind(world)
       needsBinding = false
     }
-    const mode = optics.set(cam, cockpit.cam, ratio, prefs.angle)
-    const pitch = mode === 2 ? clamp(0.73 - 0.088 * (ratio - 0.5), 0.5, 0.73) : 0.44
     const h = height + 1.78 - 0.42 * tip - 0.51 * dive - r.compression * 0.55 - .33*r.rearShock,
       yaw = r.heading
     // At night only the handlebar light casts shadows. The daylight proxy
     // would project the bar and front wheel directly into its own beam.
-    updateContact(r, dt, film || approach ? 0 : q, yaw, canvas.height, roadHeight, !lamp)
+    updateContact(r, dt, q, yaw, canvas.height, roadHeight, !lamp && !film && !approach, film)
     if (film || approach || crash) {
       if (!model) model = athlete()
       if (!model.root.parent) {
@@ -257,6 +282,7 @@ export function createView(canvas) {
       model.colorize(prefs.kit)
       land.patch(model.pose(r, t, x, height, along, roll, turn, !!lamp, roadHeight), r)
     }
+    if (crash || film) positionSun(key, land.sun, sunRight, sunUp, x, height + 1, -along)
     if (crash) {
       const b=r.body, high=flight.inner || flight.noseFirst
       const focusX=(b.x+x)*.5, focusS=(b.s+along)*.5
@@ -272,42 +298,75 @@ export function createView(canvas) {
       return
     }
     if (film) {
-      const side = film.side
-      const progress = film.at / film.duration
-      const swing =
-        film.angle === 0 ? 0.67 + progress * 1.09 : film.angle === 1 ? 1.86 - 0.57 * progress : 2.39
-      const distance = (film.angle === 1 ? 5.35 : film.angle === 2 ? 3.74 : 3.98) + 0.9 * tip
-      // Keep the camera out on the open side of the cliff throughout a tumble.
-      const a = side * swing - yaw * 0.48 * (1 - tip)
-      const crane = film.jump ? 3.12 * Math.sin(progress * Math.PI) ** 2 : 0
-      const rise = film.angle === 1 ? 3.8 - crane : film.angle === 2 ? 1.15 : 1.49 + 0.37 * progress
-      cam.position.set(x + Math.sin(a) * distance, height + rise + f * 0.68, -along + Math.cos(a) * distance)
-      if (flight?.inner) cam.position.y = Math.max(cam.position.y, t.y(-cam.position.z) + rise)
-      if (f) clearRock()
-      cam.lookAt(x, (f ? model.root.position.y - 0.365 : height) + 0.676 - 0.23 * tip, -along - 0.1)
-      optics.cinema(cam, ratio, film.angle === 1 ? 35 : 42)
-      key.target.position.set(x, height + 1, -along)
-      key.position.copy(key.target.position).addScaledVector(land.sun, 40)
+      const {arc,radius,rise,fov,lead,track,low} = shot(film)
+      const heading = r.cameraHeading ?? yaw
+      const angle = film.side*arc - heading
+      const bike = model.root.position
+      const lift = r.air ? clamp(height-t.y(s)-Math.max(-.12,r.ground),0,1.1) : 0
+      const ahead = lead * Math.min(1,r.v/7) * (1-tip)
+      // Let the bike rise against the horizon instead of lifting the whole
+      // landscape by exactly the jump height. Hold space below for transport.
+      focus.set(x+ahead*Math.sin(heading), height+.54-.22*tip, -along-ahead*Math.cos(heading))
+      let spread = 0
+      if (r.body) {
+        model.hips(hips)
+        spread = hips.distanceTo(bike)*tip
+        focus.lerp(midpoint.copy(bike).lerp(hips,.5),tip)
+      }
+      const distance = radius + spread*.97 + .75*tip
+      cam.position.set(x+distance*Math.sin(angle),height+rise-.52*lift,-along+distance*Math.cos(angle))
+      if (low) focus.y-=.16*(1-tip)
+      if (track!=null && film.anchor && !flight) {
+        // Straight cable through the recorded event, independent of steering.
+        const a=film.anchor, h=film.plan.event==='Finiş' ? 0 : a.heading
+        const az=film.side*arc-h
+        const alongTrack=((x-a.x)*Math.sin(h)+(along-a.s)*Math.cos(h))*track
+        cam.position.set(a.x+alongTrack*Math.sin(h)+radius*Math.sin(az),
+          t.y(a.s)+a.ground+rise,
+          -a.s-alongTrack*Math.cos(h)+radius*Math.cos(az))
+      }
+      focus.y -= Math.min(.34,.19*lift)
+      if (tip) {
+        cam.position.x += (focus.x-x)*tip
+        cam.position.z += (focus.z+along)*tip
+        cam.position.y = focus.y+rise+tip*(1.05+.38*spread)
+      }
+      if (flight?.inner) cam.position.y = Math.max(cam.position.y,t.y(-cam.position.z)+rise)
+      clearRock()
+      // Keep the sightline above projecting shoulders, including the far
+      // lip of a split, without moving the contact solver or the rider.
+      for (let j=1;j<=4;j++) {
+        const u = j/5
+        const floor = roadHeight.shell(focus.x+u*(cam.position.x-focus.x),
+          -focus.z-u*(cam.position.z-focus.z))
+        cam.position.y = Math.max(cam.position.y,focus.y+(floor+.12-focus.y)/u)
+      }
+      cam.lookAt(focus)
+      optics.cinema(cam,ratio,Math.max(fov+tip*6, 360/Math.PI*Math.atan(.47/ratio)))
       renderer.clear()
       renderer.render(world, cam)
       return
     }
+    const mode = optics.set(cam, cockpit.cam, ratio, prefs.angle)
+    const pitch = mode === 2 ? clamp(0.73 - 0.088 * (ratio - 0.5), 0.5, 0.73) : 0.44
     if (!approach) land.patch(r.marks ? contacts(r) : null, r)
-    if (rival && rival.s - s > 1.4 && rival.s - s < 40) drawGhost(rival, rival.s - s)
+    if (showGhost) drawGhost(rival, lead)
     const stroke = prefs.shake ? Math.min(1, r.cadence / 4) : 0
-    const forward = -0.38 + 0.88 * Math.sin(r.pitch)
+    posture(pose,r,t)
+    const head = followHead(r, dt, prefs.shake && !approach, pose)
+    const forward = -0.38 + 0.88 * Math.sin(r.pitch) + head.forward
     cam.position.set(
-      x + forward * Math.sin(yaw) * (1 - tip) + r.dir * (0.36 * tip + 0.22 * dive),
+      x + head.lateral * Math.cos(yaw) + forward * Math.sin(yaw) * (1 - tip) + r.dir * (0.36 * tip + 0.22 * dive),
       h +
         stroke * 0.014 * Math.cos(2 * r.crank) +
         (r.pitch < 0 ? -0.54 : 0.64) * Math.sin(r.pitch) -
         1.42 * (1 - Math.cos(r.pitch)) +
-        (0.018 + .009*r.grit) * shake * Math.sin(s * 5) -
+        head.lift + .18 * shake * r.bump -
         impact * 0.055,
-      -along - forward * Math.cos(yaw) * (1 - tip),
+      -along + head.lateral * Math.sin(yaw) - forward * Math.cos(yaw) * (1 - tip),
     )
     cam.rotation.set(
-      -pitch -
+      -pitch + head.pitch -
         r.pitch * (r.pitch < 0 ? 0.32 : 0.65) +
         0.47 * Math.atan(((t.y(s + 3) - t.y(s)) / 3) * Math.cos(yaw)) +
         0.45 * r.terrainPitch * (1 - tip) -
@@ -315,8 +374,8 @@ export function createView(canvas) {
         0.3 * dive +
         impact * 0.065 +
         0.21 * settle,
-      -yaw - turn,
-      stroke * 0.012 * Math.sin(r.crank) -
+      -yaw - turn - head.yaw,
+      head.roll + stroke * 0.012 * Math.sin(r.crank) -
         r.lean * (prefs.shake ? 0.31 : 0.12) -
         roll * (prefs.shake ? 1 : 0.52),
       'YXZ',
@@ -354,17 +413,19 @@ export function createView(canvas) {
       cam.lookAt(x, height + 0.88 + 0.71 * (1 - sweep) - 0.22 * over, -along - 0.42 - 2.1 * fly - 1.15 * over)
       optics.cinema(cam, ratio, 47 + 32 * (1 - sweep) + 14 * over)
     }
-    key.target.position.set(t.x(s), h, -s - 5)
-    key.position.copy(key.target.position).addScaledVector(land.sun, 40)
+    positionSun(key, land.sun, sunRight, sunUp, t.x(s), h, -s - 5)
     renderer.clear()
     renderer.render(world, cam)
     if (f < 1.18 && !approach) {
       cockpit.colorize(prefs.kit)
-      cockpit.update(r, dt, ratio, shake, mode, t, !!lamp)
+      cockpit.update(r, dt, ratio, shake, mode, t, !!lamp, head, pose)
+      // Match the two view spaces, including independent head movement.
+      viewInverse.copy(cam.quaternion).invert()
+      cockpit.key.position.copy(land.sun).applyQuaternion(viewInverse).applyQuaternion(cockpit.cam.quaternion)
       cockpit.cam.position.y = f * f * 2.52
       renderer.clearDepth()
       renderer.render(cockpit.scene, cockpit.cam)
     }
   }
-  return { change, configure, draw, pace, contacts }
+  return { change, configure, draw, pace, contacts, listener }
 }

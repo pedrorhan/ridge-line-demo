@@ -48,10 +48,18 @@ export function basin(quality, stage, length) {
     const crest = 150 + plate * 138 + relief * 51 + 29 * ledge + 88 * smooth((d - 865) / 560)
     const mass = mix(bench, crest, smooth((d - 420) / 330)) + 150 * smooth((d - 990) / 540)
     const distant = smooth((r - 1150) / 1250)
+    // Give the outer skyline distinct watersheds. The foreground apron,
+    // river and playable crest stay on their existing profiles.
+    const divide = noise(u*.0011+2.7, v*.00145-4.1)
+    const ribLine = abs(noise(u*.0039 + plate*.38, v*.0032 + relief*.22))
+    const summit = (1-ribLine)**2 * (54 + 28*plate)
+    const saddle = smooth((divide+.22)*1.6)
+    const highland = smooth((d-260)/680) * ((summit + 82*saddle + 34*plate) * (1-.68*incision)
+      - 52*(1-saddle) - 28*incision)
     const scree =
       fan * (22 + relief * 14 + spine * 34 + 26 * gullies) +
       hills *
-        (mass -
+        (mass + highland -
           (61 - 36 * distant) * incision +
           rib * (11 - 9 * distant) +
           (35 - 19 * distant) * Math.sqrt(gullies))

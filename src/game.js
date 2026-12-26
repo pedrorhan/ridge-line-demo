@@ -1,14 +1,16 @@
+import { coach, comparisonKey } from './coach.js'
+import { settle } from './storm.js'
 import { bikes, modelIndex, handlebars, barIndex } from './kit.js'
 import { stages, mission, objective, awards, badges, complete } from './career.js'
 import { garage } from './workshop.js?v=57'
-import { soil } from './ground.js'
-import { trailSigns } from './signs.js?v=44'
+import { guidance } from './guidance.js'
+import { trailSigns } from './signs.js?v=63'
 import { routeAtlas } from './atlas.js?v=57'
 import { locations } from './locations.js'
 import { order, regions } from './regions.js'
 import { encounters } from './nature.js'
-import { race, raceKey, medals, medal, targets, playback } from './race.js'
-import { recorder, take } from './replay.js'
+import { race, raceKey, medals, medal, targets, playback, readRecord } from './race.js'
+import { recorder, take, montage } from './replay.js'
 import { createView } from './scene.js'
 import { routes, trail, rider, advance } from './trail.js'
 import { sound, mix } from './audio.js'
@@ -46,6 +48,7 @@ const prefs = {
   ...read('prefs', {}),
 }
 if (prefs.angle === 9) prefs.angle = 0
+if (!Array.isArray(prefs.kit)) prefs.kit = []
 let view
 try {
   view = createView($('#view'))
@@ -82,7 +85,7 @@ function set(s) {
   state = document.body.dataset.state = s
   clear()
   dirty = true
-  showSign('')
+  showSign()
 }
 // Keep the original save IDs, including endless mode at 3.
 const atlas = routeAtlas(choose, start)
@@ -182,24 +185,48 @@ on('#shuffle', () => atmosphere(true))
 const tape = recorder()
 let film = null,
   returnState
-const cameras = ['Takip', 'Drone', 'Yakın plan']
-function watch(jump) {
+const cameras = ['Takip', 'Drone', 'Yakın plan', 'Yönetmen', 'Parkur kenarı', 'Tekerlek', 'Önden', 'Kablo', 'Telefoto']
+let reel, activeChapter
+function watch(jump, summary=false) {
   returnState = state
-  film = take(jump ? tape.jump : tape.recent(), jump)
+  film = summary ? montage(reel) : take(jump ? tape.jump : tape.recent(), jump)
   panel.close()
   set('film')
   $('#cinema').hidden = false
+  $('#cinema').classList.remove('clean')
   $('#seek').max = film.duration
+  $('#chapters').replaceChildren()
+  $('#chapters').hidden = !film.chapters
+  for (const [i,part] of (film.chapters ?? []).entries()) {
+    const button=document.createElement('button')
+    button.textContent=(i+1)+' · '+part.event
+    button.onclick=()=>seek(part.focus)
+    $('#chapters').append(button)
+  }
+  updateChapter()
+  controls()
+}
+function updateChapter() {
+  activeChapter=film.chapter
+  const cue = $('#cue')
+  cue.hidden = !film.plan.event
+  cue.textContent = film.plan.event ? film.plan.event + ' · E' : ''
+  cue.title = 'Olay anına git · E'
+  $('#cueMark').hidden = cue.hidden
+  $('#cueMark').style.left = (3+94*film.plan.focus/film.duration)+'%'
   $('#camera').title = 'Kamera değiştir · C'
   $('#rate').title = 'Oynatma hızı · V'
   $('#play').title = 'Oynat veya duraklat · Boşluk'
-  $('#takeName').textContent = (jump ? 'Sıçrama' : 'Sinematik tekrar') + ' · ' + routes[index][0]
-  controls()
+  $('#takeName').textContent = (film.chapters ? 'Etap özeti' : film.jump ? 'Sıçrama' : 'Sinematik tekrar') + ' · ' + routes[index][0]
+  if (activeChapter) {
+    const current=film.chapters.indexOf(activeChapter)
+    Array.from($('#chapters').children).forEach((button,i)=>button.setAttribute('aria-current',String(i===current)))
+  }
 }
 function controls() {
   $('#play').textContent = film.at >= film.duration ? 'Başa dön' : film.paused ? 'Oynat' : 'Duraklat'
   $('#camera').textContent = cameras[film.angle] + ' ↻'
-  $('#rate').textContent = String(film.speed).replace('.', ',') + '×'
+  $('#rate').textContent = film.rate ? String(film.rate).replace('.', ',') + '×' : 'Oto hız'
   dirty = true
 }
 function leave() {
@@ -209,6 +236,10 @@ function leave() {
   modal('result')
   $('#again').focus({preventScroll:true})
 }
+$('#cinema').addEventListener('pointerdown', e => {
+  if (e.target === $('#cinema')) $('#cinema').classList.remove('clean')
+})
+on('#highlights', () => watch(false,true))
 on('#watch', () => watch(false))
 on('#jump', () => watch(true))
 on('#leave', leave)
@@ -220,22 +251,25 @@ on('#play', () => {
   controls()
 })
 on('#camera', () => {
-  film.angle = (film.angle + 1) % 3
+  film.angle = (film.angle + 1) % cameras.length
   controls()
 })
 on('#rate', () => {
-  const speeds = [0.35, 0.7, 1]
-  film.speed = speeds[(speeds.indexOf(film.speed) + 1) % 3]
+  const speeds = [0, 0.35, 0.7, 1]
+  film.rate = speeds[(speeds.indexOf(film.rate) + 1) % speeds.length]
   controls()
 })
-$('#seek').oninput = (e) => {
-  film.at = Number(e.target.value)
+$('#seek').oninput = e => seek(Number(e.target.value))
+on('#cue', () => seek(film.plan.focus))
+function seek(at) {
+  film.at = Math.max(0,Math.min(film.duration,at))
   film.paused = true
   controls()
 }
 let encounter,
   rideCount = 0
 let run,
+  analysis,
   rival,
   noticeUntil = 0
 const seasonName = (i) => $('#season').options[i].text
@@ -249,22 +283,17 @@ const duration = (seconds) => {
     String(ms % 1000).padStart(3, '0')
   )
 }
-const gap = (n) => (n > 0 ? '+' : '') + n.toFixed(2).replace('.', ',') + ' sn'
+const secondsText = n => Math.abs(n).toFixed(3).replace('.', ',') + ' sn'
+const gap = n => !n ? 'aynı süre' : Math.abs(n)<.0005 ? '1 ms altı' : (n > 0 ? '+' : '−') + secondsText(n)
 // Existing autumn runs keep their original key. Dry runs have different grip.
 function recordKey(season, rainy = prefs.rainy) {
   return raceKey(index, season) + (season === 2 && !rainy ? '.dry' : '')
 }
 function record(season = prefs.season, rainy = prefs.rainy) {
-  const pb = read(recordKey(season, rainy), null)
-  if (!pb || !(pb.time > 0 && Number.isFinite(pb.time) && Number.isFinite(pb.distance))) return null
-  if (
-    !Array.isArray(pb.path) ||
-    !pb.path.every(
-      (row) => Array.isArray(row) && (row.length >= 15 && row.length <= 17) && row.every(Number.isFinite),
-    )
-  )
-    pb.path = null
-  return pb
+  return readRecord(read(recordKey(season, rainy), null))
+}
+function recordSetup(pb) {
+  return pb.kit ? bikes[modelIndex(pb.kit)].name + ' · ' + handlebars[barIndex(pb.kit)].name : 'Donanım bilinmiyor'
 }
 // Small all-season scores stay independent of the seasonal ghost paths.
 const conditions = [[0,true],[1,true],[2,true],[2,false],[3,true]]
@@ -298,9 +327,11 @@ function storeRun() {
   }
   const pb = run.finish(r)
   if (!pb) return ''
-  if (prefs.kit) pb.kit = prefs.kit.slice(0,12)
-  const key = recordKey(t.season)
+  pb.kit = run.kit
+  const key = run.key
   if (save(key, pb)) return run.previous ? 'Yeni kişisel rekor' : 'İlk kişisel rekor'
+  delete pb.motion
+  if (save(key, pb)) return 'Rekor kaydedildi · Temel hayalet'
   delete pb.path
   return save(key, pb)
     ? 'Rekor kaydedildi · Hayalet için yer yok'
@@ -329,6 +360,7 @@ function showScores() {
   $('#records .eyebrow').textContent = routes[index][0]
   $('#challenge').textContent = seasonName(prefs.season) + ' · Sürüşe başla'
   const results = [endless ? best : read('time' + index, 0)]
+  let selectedRecord
   for (const [i, rainy] of conditions) {
     const pb = record(i, rainy)
     includePrevious(scores, pb)
@@ -343,6 +375,7 @@ function showScores() {
     button.append(...row.children)
     row.replaceWith(button)
     const selected = i === prefs.season && (i !== 2 || rainy === prefs.rainy)
+    if (selected) selectedRecord = pb
     button.setAttribute('aria-pressed', selected)
     button.onclick = () => {
       if (selected) return
@@ -373,35 +406,67 @@ function showScores() {
     (endless
       ? 'En uzun sürüşünle yarış. Kayıt için en az bir kez yön ver.'
       : 'En hızlı bitirişinle yarış. Her çeyrekte ara zamanını gör.') +
-    ' Hayalet sürücü için G tuşunu kullan.'
+    (selectedRecord?.path ? ' Hayalet (G) · ' + recordSetup(selectedRecord)
+      : selectedRecord ? ' Bu rekorun hayalet kaydı yok.' : ' Hayalet sürücü için G tuşunu kullan.')
   modal('records')
 }
 on('#challenge', start)
 on('#retry', start)
 function showTiming() {
-  rival = prefs.ghost && !r.fall ? playback(run.previous?.path, r.time) : null
+  rival = prefs.ghost && !r.fall ? playback(run.previous?.path, r.time, run.previous?.motion, t) : null
   if (rival && Array.isArray(run.previous.kit)) rival.kit = run.previous.kit
   const split = run.split,
     badge = $('#timing b')
   let note = ''
-  if (performance.now() < noticeUntil) note = prefs.ghost ? 'Hayalet açık' : 'Hayalet kapalı'
+  if (performance.now() < noticeUntil)
+    note = !prefs.ghost ? 'Hayalet kapalı' : run.previous?.path ? 'Hayalet açık' : 'Hayalet kaydı yok'
   else if (split && r.time - split.at < 3.5) {
     note =
-      Math.round(split.distance) + ' m · ' + (split.delta == null ? duration(split.at) : gap(split.delta))
-  } else if (rival) {
-    const lead = Math.round(rival.s - r.s)
-    note = lead === 0 ? 'Baş başa' : Math.abs(lead) + ' m ' + (lead > 0 ? 'geridesin' : 'öndesin')
+      Math.round(split.distance) + ' m · ' + (split.delta == null ? duration(split.at) : 'Rekor ' + gap(split.delta))
   } else if (!r.time)
     note = run.previous?.path
-      ? 'G · Hayalet ' + (prefs.ghost ? 'açık' : 'kapalı')
+      ? 'G · ' + (prefs.ghost ? 'Hayalet · ' + recordSetup(run.previous) : 'Hayalet kapalı')
       : index === 3
         ? 'Rekor için yön ver'
-        : 'Hayalet için etabı bitir'
+        : run.previous ? 'Hayalet için rekorunu geç' : 'Hayalet için etabı bitir'
+  else if (rival) {
+    const lead = Math.round(rival.s - r.s)
+    note = lead === 0 ? 'Baş başa' : Math.abs(lead) + ' m ' + (lead > 0 ? 'geridesin' : 'öndesin')
+  }
   if (activeGoal) updateLabel(goalLabel, activeGoal.progress(r, run.stats, clock))
   const timer = $('#timing span'),
     text = clock(r.time)
   if (timer.textContent !== text) timer.textContent = text
   if (badge.textContent !== note) badge.textContent = note
+}
+function showAnalysis(mode) {
+  const panel = $('#analysis')
+  panel.hidden = mode === 'pause'
+  panel.open = false
+  if (panel.hidden) return
+  const eligible = index !== 3 || r.controlled
+  const key = comparisonKey(run.key, run.kit)
+  const data = analysis.report(r, eligible ? read(key, null) : null)
+  const box = $('#breakdown')
+  box.replaceChildren()
+  $('#advice').textContent = data.tip
+  const { change, times, turns, clean, landings, smooth, slides, saves, brake } = data
+  const delta = n => !n ? 'aynı süre' : secondsText(n) + (n<0 ? ' hızlı' : ' yavaş')
+  $('#comparison').textContent = change ?
+    'Aynı donanımla önceki denemeye göre ilk ' + change.total.to + ' m · ' + delta(change.total.delta) : ''
+  if (change) {
+    for (const part of [change.best,change.worst]) {
+      if (part && change.total.to>50)
+        line(box, part.from + '–' + part.to + ' m', delta(part.delta)).className = part.delta<0 ? 'gain' : 'loss'
+    }
+  } else line(box, !eligible ? 'Karşılaştırma için en az bir kez yön ver.'
+    : 'Aynı bisiklet ve gidonla iki denemede de ilk 50 m’yi tamamla.')
+  line(box,'Temiz viraj', turns ? clean + ' / ' + turns : '—')
+  line(box,'Dengeli iniş', landings ? smooth + ' / ' + landings : '—')
+  line(box,'Kontrollü kayma', slides)
+  line(box,'Kenardan toparlanma', saves)
+  line(box,'Frenle geçen süre', '%' + brake)
+  if (eligible && times.length && !save(key,times)) line(box,'Ara süreler kaydedilemedi.')
 }
 function performanceSummary(mode) {
   const box = $('#performance'),
@@ -422,7 +487,7 @@ function performanceSummary(mode) {
   const message = won || index === 3 ? storeRun() : ''
   if (message || award) line(box, message, award).className = 'honor'
   if (won && run.previous)
-    line(box, 'Önceki derece', duration(run.previous.time), gap(r.time - run.previous.time))
+    line(box, 'Önceki rekor · ' + recordSetup(run.previous), duration(run.previous.time), gap(r.time - run.previous.time))
   if (won && award !== 'Altın') {
     const limits = targets(index, t.season)
     const i = limits.findLastIndex((limit) => r.time > limit)
@@ -446,6 +511,12 @@ function start() {
   film = null
   $('#cinema').hidden = true
   run = race(t, r, record())
+  run.key = recordKey(t.season)
+  run.kit = prefs.kit.slice(0,12)
+  run.kit[8] = r.bike.model
+  run.kit[9 + r.bike.model] = barIndex(prefs.kit)
+  reel = activeChapter = null
+  analysis = coach(t)
   activeGoal = career ? objective(index, t.season) : null
   goalLabel.hidden = !activeGoal
   noticeUntil = 0
@@ -472,7 +543,7 @@ function result(mode) {
     won: 'Etap tamamlandı',
   }[mode]
   $('#pauseSettings').hidden = mode !== 'pause'
-  $('#runKit').textContent = bikes[r.bike.model].name + ' · ' + handlebars[barIndex(prefs.kit)].name + ' gidon · ' + seasonName(t.season)
+  $('#runKit').textContent = recordSetup(run) + ' gidon · ' + seasonName(t.season)
   $('#result p').textContent =
     Math.floor(r.s) +
     ' m  ·  ' +
@@ -488,8 +559,11 @@ function result(mode) {
     $('#result p').append(document.createElement('br'), 'Rekor için sürüşte en az bir kez yön ver.')
   }
   performanceSummary(mode)
+  showAnalysis(mode)
   $('#again').textContent =
     mode === 'pause' ? 'Devam et' : mode === 'won' && index !== finalStage ? 'Sonraki etap' : 'Tekrar sür'
+  reel = mode==='pause' ? null : tape.summary(mode==='won')
+  $('#highlights').hidden = !reel || reel.length<2
   $('#clips').hidden = !tape.ready
   $('#jump').hidden = !tape.jump
   $('#watch').textContent = r.time + r.fall < 4.95 ? '▶ Sürüşü izle' : '▶ Son 5 saniye'
@@ -665,6 +739,19 @@ addEventListener('keydown', (e) => {
     return
   }
   if (film) {
+    if (e.code==='KeyH') {
+      if (!e.repeat) $('#cinema').classList.toggle('clean')
+      return
+    }
+    if (e.code==='ArrowLeft' || e.code==='ArrowRight') {
+      e.preventDefault()
+      seek(film.at + (e.code==='ArrowRight' ? 1 : -1)/30)
+      return
+    }
+    if (e.code==='KeyE' && film.plan.event) {
+      seek(film.plan.focus)
+      return
+    }
     const key = { Escape: '#leave', Space: '#play', KeyC: '#camera', KeyV: '#rate' }[e.code]
     if (key) {
       e.preventDefault()
@@ -788,7 +875,10 @@ function frame(now) {
     const hop = down('hop')
     const pedal = prefs.auto || down('gas')
     const waiting = r.time === 0 && (!pedal || braking)
-    if (waiting && t.season === 2 && r.intensity) r.rainDelay += dt
+    if (waiting && t.season === 2 && r.intensity) {
+      r.rainDelay += dt
+      settle(r,t.season,dt)
+    }
     const steps = waiting ? 0 : Math.ceil(dt * 100)
     for (let j = 0; j < steps; j++) {
       const from = r.s
@@ -801,7 +891,8 @@ function frame(now) {
       }
       encounter(r)
       run.add(r)
-      tape.add(r, t, view.contacts(r))
+      const event=analysis.add(r, braking)
+      tape.add(r, t, view.contacts(r), event)
       if (r.s >= t.end && !r.fall) break
     }
     showTiming()
@@ -812,39 +903,7 @@ function frame(now) {
       Math.floor(r.s) + (index === 3 ? ' m · Rekor ' + best + ' m' : ' / ' + t.end + ' m'),
     )
     if (index !== 3) progress.style.transform = 'scaleX(' + Math.min(1, r.s / t.end) + ')'
-    const a = t.section(r.s, r.x),
-      b = t.section(r.s + r.v * 1.05)
-    const fork = t.upcoming(r.s)
-    const look = r.s + Math.min(8,r.v*.85)
-    const upcomingSoil = soil(t,look,(a.quick && b.split ? b.split.cut : t.x(look))+r.offset)
-    const patch = Math.max(a.patch, b.patch) > 0.55
-    let sign = '', amount
-    if (!r.fall) {
-      if (!prefs.auto && !pedal && r.v < 0.1) sign = 'pedal'
-      else if (r.edge > 0.55) sign = r.offset > 0 ? 'left' : 'right'
-      else if (r.recovery > 0.13) sign = 'impact'
-      else if (r.charge) {
-        sign = 'charge'
-        amount = Math.round(100 * r.charge / 0.38)
-      } else if (r.air && Math.abs(r.pitch) > 0.28) sign = r.pitch > 0 ? 'lift' : 'lower'
-      else if (!r.air && r.pitch < -0.15) sign = 'manual'
-      else if (fork && fork.a - r.s < Math.max(12, r.v * 1.6) && r.s < fork.a + (fork.b - fork.a) * 0.23)
-        sign = 'fork' + fork.side + Boolean(fork.jump)
-      else if (a.quick && a.split.ramp < 0 && a.split.ramp > -22) {
-        sign = r.v < 9 ? 'speed' : 'hold'
-        amount = Math.ceil(-a.split.ramp)
-      } else if (r.time - r.cutAt < 1.6) sign = 'done'
-      else if (patch && t.season === 3) sign = 'ice'
-      else if (patch && t.season === 2 && r.wet > 0.34) sign = 'leaves'
-      else if (upcomingSoil && upcomingSoil!==r.soil)
-        sign = upcomingSoil===5?'ice':'soil'+upcomingSoil
-      else if (a.soft || b.soft) sign = 'soft'
-      else if (Math.abs(r.gust) > 0.37 || b.wind)
-        sign = (Math.abs(r.gust) > 0.37 ? r.gust : b.wind) > 0 ? 'gustR' : 'gustL'
-      else if (Math.max(a.pinch, b.pinch) > 0.45) sign = 'narrow'
-      else if (index === 0 && !r.controlled && r.s < 12) sign = 'turn'
-    }
-    showSign(sign, amount)
+    showSign(guidance(t,r,pedal))
     if (r.fall > 1.57) result('lost')
     else if (r.s >= t.end && !r.fall) {
       r.finishSpeed = r.v
@@ -861,8 +920,9 @@ function frame(now) {
     r.arrival += dt
     dirty = true
   }
-  if (film && !film.paused && !document.hidden) {
-    film.at = Math.min(film.duration, film.at + dt * film.speed)
+  const filmStep = film && !film.paused && !document.hidden ? Math.min(film.duration-film.at,dt*film.speed) : 0
+  if (filmStep) {
+    film.at += filmStep
     if (film.at >= film.duration) {
       film.paused = true
       controls()
@@ -879,8 +939,9 @@ function frame(now) {
   if (dirty) {
     if (film) {
       $('#seek').value = film.at
-      $('#elapsed').textContent = film.at.toFixed(1) + ' / ' + film.duration.toFixed(1) + ' sn'
-      view.draw(film.sample(film.at), prefs, film.paused ? 0 : dt * film.speed, film)
+      $('#elapsed').textContent = film.at.toFixed(2) + ' / ' + film.duration.toFixed(2) + ' sn'
+      if (film.chapter!==activeChapter) updateChapter()
+      view.draw(film.sample(film.at), prefs, filmStep, film.chapter?.scene ?? film)
     } else view.draw(r, prefs, dt, null, state === 'ride' ? rival : null, fly)
     if (state === 'ride' && !panel.open && !document.hidden) {
       if (sampleStart == null) {
@@ -907,8 +968,10 @@ function frame(now) {
     film ? audible.frontBrake > 0.25 || audible.rearBrake > 0.25 : braking,
     t.section(audible.s, audible.x).soft,
     film || (state === 'ride' && !panel.open) ? t : null,
-    film ? dt * film.speed : dt,
+    film ? filmStep : dt,
     r.bike.model,
+    view.listener,
+    film?.speed ?? 1,
   )
   requestAnimationFrame(frame)
 }

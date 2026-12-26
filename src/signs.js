@@ -30,9 +30,11 @@ const ice = icon(
   ),
   cyan,
 )
-const gravel = icon(
+const soft = icon(
   '<circle cx="24" cy="16" r="11"/>' + path('M5 26L12 27Q24 37 36 27L43 26M9 36H13M21 40H26M35 36H38'),
 )
+const gravel = icon(path('M5 34L9 25 17 27 19 35ZM23 37L27 28 37 25 43 35ZM15 19L21 10 29 12 32 18Z'))
+const slow = icon(path('M8 9L24 22 40 9M8 25L24 38 40 25'), '#ff956d')
 const wide = icon(
   '<circle cx="24" cy="24" r="15" fill="#16885d" stroke="#7dffba"/>' + path('M24 32V16M17 23L24 16 31 23'),
   'white',
@@ -41,7 +43,12 @@ const shortcut = icon(
   '<path fill="#ea5915" stroke="#ffc476" d="M24 4L44 24 24 44 4 24Z"/>' + path('M24 32V16M17 23L24 16 31 23'),
   'white',
 )
+const bend = path('M12 42V27Q12 15 24 15H41M31 5L41 15 31 25')
 const signs = {
+  slowL: [icon(mirror(bend),'#ff956d'), 'Sol viraj · Yavaşla'],
+  slowR: [icon(bend,'#ff956d'), 'Sağ viraj · Yavaşla'],
+  bendL: [icon(mirror(bend)), 'Sol viraj · Dönüş noktasına kalan mesafe'],
+  bendR: [icon(bend), 'Sağ viraj · Dönüş noktasına kalan mesafe'],
   soil1: [gravel,'Çakıl · Virajdan önce yavaşla'],
   soil2: [icon(path('M6 17Q14 9 22 17T42 17M6 28Q14 20 22 28T42 28M6 39Q14 31 22 39T42 39'),'#da9854'),'Çamur · Hız kaybı'],
   soil3: [icon(path('M5 38L12 21 26 17 39 27 43 38ZM24 10L29 3 39 11 33 16Z')),'Gevşek kaya · Gidonu sabit tut'],
@@ -49,7 +56,7 @@ const signs = {
   leaves: [leaf, 'Islak yapraklar'],
   narrow: [narrow, 'Dar geçit'],
   ice: [ice, 'Buzlu zemin'],
-  soft: [gravel, 'Yumuşak zemin'],
+  soft: [soft, 'Yumuşak zemin'],
   left: [icon(mirror(edge), 'white'), 'Sağ kenar · Sola dön'],
   right: [icon(edge, 'white'), 'Sol kenar · Sağa dön'],
   gustR: [icon(wind, cyan), 'Sağa esen yan rüzgâr'],
@@ -84,23 +91,42 @@ export function trailSigns(el, legend) {
     row.innerHTML = '<span>' + picture + '</span>' + title
     legend.append(row)
   }
-  let last
-  return (id, value) => {
-    if (!id) {
+  let last, distance, secondary
+  return cue => {
+    if (!cue) {
+      if (!last) return
       if (el.firstChild) el.replaceChildren()
       el.removeAttribute('aria-label')
+      el.classList.remove('braking')
       last = null
       return
     }
-    const [picture, title] = signs[id]
-    if (last !== id || !el.firstChild) {
-      el.innerHTML =
-        picture + (id === 'charge' ? '<meter min="0" max="100"></meter>' : value != null ? '<b></b>' : '')
-      el.setAttribute('aria-label', title)
-      last = id
+    const {id,value,target,next,surface,meters} = cue
+    if (last && last.id===id && last.value===value && last.target===target &&
+        last.next===next && last.surface===surface && last.meters===meters) return
+    const [picture,title] = signs[id]
+    const following = next && (next>0 ? 'bendR' : 'bendL')
+    if (!last || last.id!==id || (last.value==null)!==(value==null) ||
+        (last.target==null)!==(target==null) || last.next!==next || last.surface!==surface) {
+      const after = following ? '<span class="following">'+signs[following][0]+'</span>' : ''
+      const amount = id==='charge' ? '<meter min="0" max="100"></meter>' :
+        value!=null ? '<b class="remaining"></b>' : ''
+      const advisory = target!=null ? '<span class="slow">'+slow+'</span>' : ''
+      const risk = surface ? '<span class="surface">'+signs[surface][0]+'<b></b></span>' : ''
+      el.classList.toggle('braking',target!=null)
+      el.innerHTML = advisory + picture + amount + after + risk
+      distance = el.querySelector('.remaining,meter')
+      secondary = el.querySelector('.surface b')
     }
-    if (id === 'charge') el.lastChild.value = value
-    else if (value != null && el.lastChild.textContent !== value + ' m')
-      el.lastChild.textContent = value + ' m'
+    last = cue
+    const amount = value==null ? '' : value+(id==='charge' ? '%' : ' m')
+    const remaining = meters==null ? '' : meters+' m'
+    if (id==='charge') distance.value = value
+    else if (distance && distance.textContent!==amount) distance.textContent = amount
+    if (secondary && secondary.textContent!==remaining) secondary.textContent = remaining
+    const label = [title,amount,following && (next>0 ? 'sonra sağ' : 'sonra sol'),
+      target!=null && 'Önerilen hız yaklaşık '+target+' km/sa',
+      surface && signs[surface][1],remaining].filter(Boolean).join(', ')
+    if (el.getAttribute('aria-label')!==label) el.setAttribute('aria-label',label)
   }
 }

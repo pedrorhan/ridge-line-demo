@@ -73,14 +73,15 @@ void main(){
   float h=p.y+1958.;
   float m=noiseAt(p.xz*.013)*.6+noiseAt(p.xz*.049)*.4;
   vec3 n=normalize(norm);
-  float light=.51+.57*max(0.,dot(n,sun));
+  float light=.51+.57*max(0.,dot(n,sun))*daylight();
   float rock=smoothstep(.29,.56,1.-n.y+.35*m);
   float alpine=smoothstep(1310.,1840.,h+380.*(m-.5));
   vec3 pine=mix(vec3(.055,.18,.153),vec3(.34,.44,.226),m);
   float grove=noiseAt(p.xz*.0037);
   if(season==0)pine=mix(pine,vec3(.34,.57,.154),.45*grove);
   if(season==2)pine=mix(pine,vec3(.72,.382,.098),smoothstep(.34,.8,grove)*.82);
-  vec3 c=mix(pine,vec3(.69,.655,.57)*(.78+.4*m),max(rock,alpine));
+  vec3 cliff=escarpment(p,n,vec3(.69,.655,.57)*(.78+.4*m),grove,m);
+  vec3 c=mix(pine,cliff,max(rock,alpine));
   c=seasonalSlope(c,n,h,335.,grove,m);
   if(season==3)c*=.94+.08*m;
   c=mix(vec3(.96,.855,.65),c,smoothstep(2.,18.,h));
@@ -174,15 +175,32 @@ function terrain(point, quality, trees) {
 
 export function forest(trees, q, season) {
   const count = Math.floor(trees.length * [0.27, 0.6, 1][q])
-  const shape = new T.ConeGeometry(1, 1, q ? 6 : 4)
-  const mesh = new T.InstancedMesh(shape, new T.MeshLambertMaterial(), count * 2)
-  const matrix = new T.Matrix4(),
+  // Irregular skirts share one mesh. The two overlapping tiers rotate
+  // independently so neighbouring crowns do not repeat the same outline.
+  const sides = q ? 8 : 5
+  const verts = [0,.5,0, 0,-.5,0], colors = [1.15,1.15,1.08, .36,.41,.4], indices = []
+  for (let j=0; j<sides; j++) {
+    const a=j*Math.PI*2/sides, r=.87+.13*Math.cos(j*2.71)
+    verts.push(Math.sin(a)*r, -.27+.11*Math.sin(j*4.3), Math.cos(a)*r)
+    const c=.72+.18*Math.sin(j*1.82)
+    colors.push(c,c+.045,c)
+    const k=2+j, next=2+(j+1)%sides
+    indices.push(0,k,next, 1,next,k)
+  }
+  const shape = new T.BufferGeometry()
+  shape.setAttribute('position',new T.Float32BufferAttribute(verts,3))
+  shape.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  shape.setIndex(indices)
+  shape.computeVertexNormals()
+  const mesh = new T.InstancedMesh(shape, new T.MeshLambertMaterial({vertexColors:true}), count * 2)
+  const matrix = new T.Matrix4(), scale = new T.Vector3(),
     color = new T.Color()
   for (let i = 0; i < count; i++) {
     const [x, y, z, h, tint] = trees[Math.floor((i * trees.length) / count)]
     for (let layer = 0; layer < 2; layer++) {
-      const radius = h * (layer ? 0.21 : 0.3)
-      matrix.makeScale(radius, h * (layer ? 0.68 : 0.94), radius)
+      const radius = h * (layer ? .23 : .33) * (.82+.38*tint)
+      matrix.makeRotationY(6.28*tint+layer*1.74)
+      matrix.scale(scale.set(radius, h * (layer ? .68 : .94), radius*.9))
       matrix.setPosition(x, y + h * (layer ? 0.67 : 0.21), z)
       mesh.setMatrixAt(i * 2 + layer, matrix)
       const top = season === 0 ? 0x71a843 : season === 2 ? (tint > .51 ? 0xc07829 : 0x786036) :
