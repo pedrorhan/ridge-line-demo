@@ -1,3 +1,4 @@
+import { metres, coordinates } from './format.js'
 import { order, regions } from './regions.js'
 import { locations } from './locations.js'
 import { routes, trail } from './trail.js'
@@ -7,7 +8,7 @@ const byId = (id) => document.getElementById(id)
 const photo = (id) => './previews/' + id + '.jpg?v=38'
 const number = (id) => (id === 3 ? '∞' : String(order.indexOf(id) + 1).padStart(2, '0'))
 const span = (t) => (Number.isFinite(t.end) ? t.end : 1800)
-const lengthText = (id) => (id === 3 ? 'İlk 1.800 m' : routes[id][1].toLocaleString('tr') + ' m')
+const lengthText = (id) => (id === 3 ? 'İlk 1.800 m' : metres(routes[id][1]))
 
 // Draw the playable line directly from the physics samples. Expand the lateral
 // axis to reveal bends which would collapse into a single stroke at true scale.
@@ -84,7 +85,7 @@ function elevation(t) {
   gradient.addColorStop(1, '#56dab50a')
   ctx.fillStyle = gradient
   ctx.fill()
-  byId('drop').textContent = Math.round(samples[0] - samples.at(-1)) + ' m net iniş'
+  byId('drop').textContent = metres(samples[0] - samples.at(-1)) + ' irtifa kaybı'
 }
 
 export function routeAtlas(choose, start) {
@@ -99,7 +100,7 @@ export function routeAtlas(choose, start) {
       '"><span><strong>' +
       routes[id][0] +
       '</strong><small>' +
-      (id === 3 ? 'Sınırsız' : lengthText(id) + ' · ' + routes[id][2]) +
+      (id === 3 ? 'Serbest sürüş' : lengthText(id) + ' · ' + routes[id][2]) +
       '</small></span><b>' +
       number(id) +
       '</b>'
@@ -114,19 +115,14 @@ export function routeAtlas(choose, start) {
     buttons.forEach((b, i) => b.setAttribute('aria-pressed', order[i] === id))
     byId('hero').src = photo(id)
     byId('district').textContent = (
-      regions[id]?.place ?? (id === 3 ? 'Sonsuz mod' : 'Klasik etap')
+      regions[id]?.place ?? (id === 3 ? 'Serbest sürüş' : 'Klasik etap')
     ).toLocaleUpperCase('tr')
     byId('summit').textContent = routes[id][0]
     byId('facts').textContent =
       lengthText(id) +
-      '  ·  ' +
-      routes[id][2] +
-      (place ? '  ·  ' + place.alt.toLocaleString('tr') + ' m rakım' : '')
-    byId('geoPoint').textContent = place
-      ? place.lat.toFixed(5) + '° K  ·  ' + place.lon.toFixed(5) + '° D'
-      : id === 3
-        ? 'Rota sürüş boyunca devam eder'
-        : 'Sırt Hattı · Klasik seri'
+      (id === 3 ? '' : '  ·  ' + routes[id][2]) +
+      (place ? '  ·  ' + metres(place.alt) + ' rakım' : '')
+    byId('geoPoint').textContent = place ? coordinates(place) : ''
     projection(byId('plan'), t)
     elevation(t)
   }

@@ -17,7 +17,7 @@ export function compare(times, previous, end) {
     const to = Math.min(end,(i+1)*interval)
     const ms = Math.round(times[i]*1000)-Math.round(before*1000)
     const part = {from:i*interval,to,delta:(ms-lastMs)/1000}
-    // Show the exact total, but keep tiny differences out of coaching advice.
+    // Show the exact total, but omit negligible segment differences.
     if (part.delta < -.005 && (!best || part.delta < best.delta)) best=part
     if (part.delta > .005 && (!worst || part.delta > worst.delta)) worst=part
     total = {to,delta:ms/1000}
@@ -31,7 +31,6 @@ export function coach(t) {
   let s=0, time=0, brakeTime=0, falling=false, flying=false
   let turns=0, clean=0, landings=0, smooth=0, saves=0, slides=0
   let nextTurn, dirty=false, edge=false, slide=0, unsafe=false
-  let roughAt, wideAt, slipAt, slipTime=-Infinity, roughTime=-Infinity
   function findTurn(from) {
     // Keep the same apex grid as the visible riding line.
     const start=Math.floor(from/48)*48
@@ -51,18 +50,10 @@ export function coach(t) {
     }
     time=r.time
     s=r.s
-    if (!r.air && !falling && r.frontSlip>.45 && r.frontBrake>.25) {
-      slipAt=Math.round(s)
-      slipTime=time
-    }
     if (flying && !r.air) {
       landings++
       if (!falling && r.recovery<=.13) smooth++
-      else if (!falling) {
-        roughAt=Math.round(s)
-        roughTime=time
-        event='Sert iniş'
-      }
+      else if (!falling) event='Sert iniş'
     }
     flying=!!r.air
     if (!nextTurn) nextTurn=findTurn(0)
@@ -75,7 +66,6 @@ export function coach(t) {
           clean++
           event ??= 'Viraj'
         }
-        else wideAt=nextTurn.at
         dirty=false
         nextTurn=findTurn(nextTurn.at+1)
       }
@@ -108,21 +98,9 @@ export function coach(t) {
     if (slide && (edge || r.frontSlip>.45 || r.v<=2)) unsafe=true
     return event
   }
-  function report(r,previous) {
+  function report(previous) {
     const change=compare(times,previous,t.end)
-    let tip
-    if (r.missedJump) tip='Kestirmede sıçrama kısa kaldı. Rampaya düz gir ve hızını koru.'
-    else if (time-slipTime<1 && slipTime>=roughTime)
-      tip=slipAt+' m’de ön teker fren altında kaydı. Frenlemeye daha erken başla ve ön freni kademeli bırak.'
-    else if (falling && time-roughTime<1)
-      tip=roughAt+' m’de sert indin. Yere değmeden önce bisikleti eğime paralel tut.'
-    else if (falling) tip=Math.floor(s)+' m’de '+(r.dir<0?'sol':'sağ')+' kenarı aştın. Bu noktadan önce hızını azaltıp ortaya yönel.'
-    else if (roughAt!=null) tip=roughAt+' m’de sert indin. Havada bisikletin açısını iniş eğimine yaklaştır.'
-    else if (slipAt!=null) tip=slipAt+' m’de ön teker kaydı. Fren kuvvetini iki tekere dağıt.'
-    else if (wideAt!=null) tip=wideAt+' m’deki virajı tekrar çalış. Hızını dönüşten önce ayarla.'
-    else if (change?.worst) tip=change.worst.from+'–'+change.worst.to+' m arasında önceki sürüşün daha hızlıydı. Bu bölüme odaklan.'
-    else tip=turns ? 'Tüm virajları temiz geçtin. Bir sonraki denemede çıkış hızını korumaya çalış.' : 'Viraja girmeden hızını ayarla ve çıkışa bak.'
-    return {turns,clean,landings,smooth,saves,slides,brake:time?Math.round(100*brakeTime/time):0,times,change,tip}
+    return {turns,clean,landings,smooth,saves,slides,brake:time?Math.round(100*brakeTime/time):0,times,change}
   }
   return {add,report}
 }

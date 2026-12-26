@@ -1,11 +1,12 @@
+import { clock, coordinates, decimal, duration, leadText, metres, metricText, minutes, whole } from './format.js'
 import { coach, comparisonKey } from './coach.js'
 import { settle } from './storm.js'
 import { bikes, modelIndex, handlebars, barIndex } from './kit.js'
 import { stages, mission, objective, awards, badges, complete } from './career.js'
-import { garage } from './workshop.js?v=57'
+import { garage } from './workshop.js?v=65'
 import { guidance } from './guidance.js'
-import { trailSigns } from './signs.js?v=63'
-import { routeAtlas } from './atlas.js?v=57'
+import { trailSigns } from './signs.js?v=65'
+import { routeAtlas } from './atlas.js?v=65'
 import { locations } from './locations.js'
 import { order, regions } from './regions.js'
 import { encounters } from './nature.js'
@@ -71,7 +72,6 @@ let state = 'menu',
   last = 0,
   braking = false
 const pad = (n) => String(n).padStart(2, '0')
-const clock = (n) => pad(Math.floor(n / 60)) + ':' + pad(Math.floor(n % 60)) + '.' + (Math.floor(n * 10) % 10)
 let hopTap = false
 function clear() {
   hopTap = false
@@ -141,7 +141,7 @@ function choose(i) {
   dirty = true
   const place = locations[i]
   $('#coordinates').textContent = place
-    ? place.lat.toFixed(5) + '° K  ·  ' + place.lon.toFixed(5) + '° D  ·  ' + place.alt + ' m'
+    ? coordinates(place) + ' · ' + metres(place.alt)
     : ''
   if (newRoute)
     introAt = place && !matchMedia('(prefers-reduced-motion: reduce)').matches ? performance.now() : 0
@@ -149,21 +149,20 @@ function choose(i) {
   $('h1').textContent = name
   $('#stage').textContent =
     index === 3
-      ? 'SONSUZ MOD'
+      ? 'SERBEST SÜRÜŞ'
       : 'ETAP ' +
         pad(order.indexOf(i) + 1) +
         ' / ' +
         (order.length - 1) +
         (place ? ' · ' + regions[i].place.toLocaleUpperCase('tr') : '')
   const pb = record()
+  $('#info').hidden = index === 3 && !best && !pb
   $('#info').innerHTML =
     '<svg><use href="#flag"/></svg>' +
     (index === 3
-      ? 'Rekor ' +
-        best +
-        ' m <i></i> ' +
-        (pb ? seasonName(t.season) + ' ' + pb.distance + ' m' : 'Rekor için yön ver')
-      : end + ' m <i></i> ' + diff + (pb ? ' <i></i> ' + seasonName(t.season) + ' ' + duration(pb.time) : ''))
+      ? (best ? 'Rekor ' + metres(best) : '') +
+        (pb ? (best ? ' <i></i> ' : '') + conditionsLabel(t.season) + ' · ' + metres(pb.distance) : '')
+      : metres(end) + ' <i></i> ' + diff + (pb ? ' <i></i> ' + conditionsLabel(t.season) + ' · ' + duration(pb.time) : ''))
   $('#geography').hidden = !place
   $('#track').hidden = index === 3
 }
@@ -185,8 +184,9 @@ on('#shuffle', () => atmosphere(true))
 const tape = recorder()
 let film = null,
   returnState
-const cameras = ['Takip', 'Drone', 'Yakın plan', 'Yönetmen', 'Parkur kenarı', 'Tekerlek', 'Önden', 'Kablo', 'Telefoto']
+const cameras = ['Takip', 'Drone', 'Yakın plan', 'Yönetmen', 'Parkur kenarı', 'Tekerlek', 'Önden', 'Kablo kamera', 'Telefoto']
 let reel, activeChapter
+const eventName = event => event === 'Sıçrama' ? 'Atlayış' : event
 function watch(jump, summary=false) {
   returnState = state
   film = summary ? montage(reel) : take(jump ? tape.jump : tape.recent(), jump)
@@ -199,7 +199,7 @@ function watch(jump, summary=false) {
   $('#chapters').hidden = !film.chapters
   for (const [i,part] of (film.chapters ?? []).entries()) {
     const button=document.createElement('button')
-    button.textContent=(i+1)+' · '+part.event
+    button.textContent=(i+1)+' · '+eventName(part.event)
     button.onclick=()=>seek(part.focus)
     $('#chapters').append(button)
   }
@@ -210,14 +210,14 @@ function updateChapter() {
   activeChapter=film.chapter
   const cue = $('#cue')
   cue.hidden = !film.plan.event
-  cue.textContent = film.plan.event ? film.plan.event + ' · E' : ''
+  cue.textContent = film.plan.event ? eventName(film.plan.event) + ' · E' : ''
   cue.title = 'Olay anına git · E'
   $('#cueMark').hidden = cue.hidden
   $('#cueMark').style.left = (3+94*film.plan.focus/film.duration)+'%'
   $('#camera').title = 'Kamera değiştir · C'
   $('#rate').title = 'Oynatma hızı · V'
   $('#play').title = 'Oynat veya duraklat · Boşluk'
-  $('#takeName').textContent = (film.chapters ? 'Etap özeti' : film.jump ? 'Sıçrama' : 'Sinematik tekrar') + ' · ' + routes[index][0]
+  $('#takeName').textContent = (film.chapters ? 'Etap özeti' : film.jump ? 'Atlayış' : 'Sinematik tekrar') + ' · ' + routes[index][0]
   if (activeChapter) {
     const current=film.chapters.indexOf(activeChapter)
     Array.from($('#chapters').children).forEach((button,i)=>button.setAttribute('aria-current',String(i===current)))
@@ -226,7 +226,7 @@ function updateChapter() {
 function controls() {
   $('#play').textContent = film.at >= film.duration ? 'Başa dön' : film.paused ? 'Oynat' : 'Duraklat'
   $('#camera').textContent = cameras[film.angle] + ' ↻'
-  $('#rate').textContent = film.rate ? String(film.rate).replace('.', ',') + '×' : 'Oto hız'
+  $('#rate').textContent = film.rate ? String(film.rate).replace('.', ',') + '×' : 'Otomatik'
   dirty = true
 }
 function leave() {
@@ -273,18 +273,11 @@ let run,
   rival,
   noticeUntil = 0
 const seasonName = (i) => $('#season').options[i].text
-const duration = (seconds) => {
-  const ms = Math.round(seconds * 1000)
-  return (
-    pad(Math.floor(ms / 60000)) +
-    ':' +
-    pad(Math.floor(ms / 1000) % 60) +
-    ',' +
-    String(ms % 1000).padStart(3, '0')
-  )
-}
-const secondsText = n => Math.abs(n).toFixed(3).replace('.', ',') + ' sn'
-const gap = n => !n ? 'aynı süre' : Math.abs(n)<.0005 ? '1 ms altı' : (n > 0 ? '+' : '−') + secondsText(n)
+const secondsText = n => Math.abs(n) < .0005 ? '<1 ms' : decimal(Math.abs(n),3) + ' sn'
+const gap = n => !n ? 'Aynı süre' : (Math.abs(n) < .0005 ? '' : n > 0 ? '+' : '−') + secondsText(n)
+const delta = n => !n ? 'Aynı süre' : secondsText(n) + (n < 0 ? ' hızlı' : ' yavaş')
+const conditionsLabel = (season,rainy=prefs.rainy) =>
+  seasonName(season) + (season === 2 ? (rainy ? ' · Yağmurlu' : ' · Kuru') : '')
 // Existing autumn runs keep their original key. Dry runs have different grip.
 function recordKey(season, rainy = prefs.rainy) {
   return raceKey(index, season) + (season === 2 && !rainy ? '.dry' : '')
@@ -293,7 +286,7 @@ function record(season = prefs.season, rainy = prefs.rainy) {
   return readRecord(read(recordKey(season, rainy), null))
 }
 function recordSetup(pb) {
-  return pb.kit ? bikes[modelIndex(pb.kit)].name + ' · ' + handlebars[barIndex(pb.kit)].name : 'Donanım bilinmiyor'
+  return pb.kit ? bikes[modelIndex(pb.kit)].name + ' · ' + handlebars[barIndex(pb.kit)].name : 'Ekipman bilgisi yok'
 }
 // Small all-season scores stay independent of the seasonal ghost paths.
 const conditions = [[0,true],[1,true],[2,true],[2,false],[3,true]]
@@ -318,24 +311,24 @@ function storeRun() {
     for (const [season, rainy] of conditions) includePrevious(scores, record(season, rainy))
   }
   const model = r.bike.model
-  const better = improve(scores, model, index === 3 ? Math.floor(r.s) : r.time)
+  improve(scores, model, index === 3 ? Math.floor(r.s) : r.time)
   const stored = save('models1.' + index, scores)
   if (state === 'won' || state === 'lost') {
-    const value = index === 3 ? scores[model] + ' m' : duration(scores[model])
-    const title = bikes[model].name + (better && stored ? ' · Yeni model rekoru' : ' · Model rekoru')
+    const value = index === 3 ? metres(scores[model]) : duration(scores[model])
+    const title = bikes[model].name + ' · Model rekoru'
     line($('#performance'), title, stored ? value : 'Kaydedilemedi')
   }
   const pb = run.finish(r)
   if (!pb) return ''
   pb.kit = run.kit
   const key = run.key
-  if (save(key, pb)) return run.previous ? 'Yeni kişisel rekor' : 'İlk kişisel rekor'
+  if (save(key, pb)) return run.previous ? 'Yeni rekor' : 'İlk derecen'
   delete pb.motion
-  if (save(key, pb)) return 'Rekor kaydedildi · Temel hayalet'
+  if (save(key, pb)) return 'Rekor kaydedildi · Basit hayalet'
   delete pb.path
   return save(key, pb)
-    ? 'Rekor kaydedildi · Hayalet için yer yok'
-    : 'Rekor kaydedilemedi · Tarayıcı depolamasını kontrol et'
+    ? 'Rekor kaydedildi · Hayalet kaydedilemedi'
+    : 'Rekor kaydedilemedi'
 }
 function endFreeRide() {
   if (index === 3 && run && (state === 'ride' || state === 'pause')) storeRun()
@@ -358,7 +351,7 @@ function showScores() {
   list.replaceChildren()
   const scores = modelScores()
   $('#records .eyebrow').textContent = routes[index][0]
-  $('#challenge').textContent = seasonName(prefs.season) + ' · Sürüşe başla'
+  $('#challenge').textContent = 'Sürüşe başla'
   const results = [endless ? best : read('time' + index, 0)]
   let selectedRecord
   for (const [i, rainy] of conditions) {
@@ -367,8 +360,8 @@ function showScores() {
     if (pb) results.push(endless ? pb.distance : pb.time)
     const row = line(
       list,
-      seasonName(i) + (i === 2 ? (rainy ? ' · Yağmur' : ' · Kuru') : ''),
-      pb ? (endless ? pb.distance + ' m' : duration(pb.time)) : '—',
+      conditionsLabel(i,rainy),
+      pb ? (endless ? metres(pb.distance) : duration(pb.time)) : '—',
       pb && !endless ? medal(index, i, pb.time) : '',
     )
     const button = document.createElement('button')
@@ -389,25 +382,20 @@ function showScores() {
   const valid = results.concat(scores).filter(value => Number.isFinite(value) && value > 0)
   const all = valid.length && (endless ? Math.max(...valid) : Math.min(...valid))
   $('#overall').textContent =
-    'Tüm mevsimler · ' + (all ? (endless ? all + ' m' : duration(all)) : 'Henüz derece yok')
+    'Tüm mevsimler · ' + (all ? (endless ? metres(all) : duration(all)) : 'Kayıt yok')
   const board = $('#modelRecords')
   board.replaceChildren()
   bikes.forEach(({name}, i) => {
     const value = scores[i]
-    const cell = line(board, name, value ? (endless ? value + ' m' : duration(value)) : '—')
+    const cell = line(board, name, value ? (endless ? metres(value) : duration(value)) : '—')
     cell.classList.toggle('current', i === modelIndex(prefs.kit))
   })
   const goals = $('#targets')
   goals.replaceChildren()
-  targets(index, prefs.season).forEach((limit, i) => line(goals, medals[i], clock(limit).split('.')[0]))
-  $('#guide').textContent =
-    seasonName(prefs.season) +
-    ' · ' +
-    (endless
-      ? 'En uzun sürüşünle yarış. Kayıt için en az bir kez yön ver.'
-      : 'En hızlı bitirişinle yarış. Her çeyrekte ara zamanını gör.') +
-    (selectedRecord?.path ? ' Hayalet (G) · ' + recordSetup(selectedRecord)
-      : selectedRecord ? ' Bu rekorun hayalet kaydı yok.' : ' Hayalet sürücü için G tuşunu kullan.')
+  targets(index, prefs.season).forEach((limit, i) => line(goals, medals[i], minutes(limit)))
+  $('#guide').textContent = selectedRecord?.path
+    ? 'Hayalet · ' + recordSetup(selectedRecord) + ' (G)'
+    : selectedRecord ? 'Hayalet yok' : ''
   modal('records')
 }
 on('#challenge', start)
@@ -419,20 +407,10 @@ function showTiming() {
     badge = $('#timing b')
   let note = ''
   if (performance.now() < noticeUntil)
-    note = !prefs.ghost ? 'Hayalet kapalı' : run.previous?.path ? 'Hayalet açık' : 'Hayalet kaydı yok'
+    note = !prefs.ghost ? 'Hayalet kapalı' : run.previous?.path ? 'Hayalet açık' : 'Kayıt yok'
   else if (split && r.time - split.at < 3.5) {
-    note =
-      Math.round(split.distance) + ' m · ' + (split.delta == null ? duration(split.at) : 'Rekor ' + gap(split.delta))
-  } else if (!r.time)
-    note = run.previous?.path
-      ? 'G · ' + (prefs.ghost ? 'Hayalet · ' + recordSetup(run.previous) : 'Hayalet kapalı')
-      : index === 3
-        ? 'Rekor için yön ver'
-        : run.previous ? 'Hayalet için rekorunu geç' : 'Hayalet için etabı bitir'
-  else if (rival) {
-    const lead = Math.round(rival.s - r.s)
-    note = lead === 0 ? 'Baş başa' : Math.abs(lead) + ' m ' + (lead > 0 ? 'geridesin' : 'öndesin')
-  }
+    note = metres(split.distance) + ' · ' + (split.delta == null ? duration(split.at) : gap(split.delta))
+  } else if (rival && r.time) note = leadText(r.s, rival.s)
   if (activeGoal) updateLabel(goalLabel, activeGoal.progress(r, run.stats, clock))
   const timer = $('#timing span'),
     text = clock(r.time)
@@ -446,26 +424,23 @@ function showAnalysis(mode) {
   if (panel.hidden) return
   const eligible = index !== 3 || r.controlled
   const key = comparisonKey(run.key, run.kit)
-  const data = analysis.report(r, eligible ? read(key, null) : null)
+  const data = analysis.report(eligible ? read(key, null) : null)
   const box = $('#breakdown')
   box.replaceChildren()
-  $('#advice').textContent = data.tip
   const { change, times, turns, clean, landings, smooth, slides, saves, brake } = data
-  const delta = n => !n ? 'aynı süre' : secondsText(n) + (n<0 ? ' hızlı' : ' yavaş')
   $('#comparison').textContent = change ?
-    'Aynı donanımla önceki denemeye göre ilk ' + change.total.to + ' m · ' + delta(change.total.delta) : ''
+    'İlk ' + metres(change.total.to) + ' · ' + (change.total.delta ? 'Önceki denemeden ' : '') + delta(change.total.delta) : ''
   if (change) {
     for (const part of [change.best,change.worst]) {
       if (part && change.total.to>50)
-        line(box, part.from + '–' + part.to + ' m', delta(part.delta)).className = part.delta<0 ? 'gain' : 'loss'
+        line(box, whole(part.from) + '–' + metres(part.to), delta(part.delta)).className = part.delta<0 ? 'gain' : 'loss'
     }
-  } else line(box, !eligible ? 'Karşılaştırma için en az bir kez yön ver.'
-    : 'Aynı bisiklet ve gidonla iki denemede de ilk 50 m’yi tamamla.')
-  line(box,'Temiz viraj', turns ? clean + ' / ' + turns : '—')
-  line(box,'Dengeli iniş', landings ? smooth + ' / ' + landings : '—')
-  line(box,'Kontrollü kayma', slides)
-  line(box,'Kenardan toparlanma', saves)
-  line(box,'Frenle geçen süre', '%' + brake)
+  }
+  line(box,'Başarılı virajlar', turns ? clean + ' / ' + turns : '—')
+  line(box,'Başarılı inişler', landings ? smooth + ' / ' + landings : '—')
+  line(box,'Kontrollü kaymalar', slides)
+  line(box,'Kurtarışlar', saves)
+  line(box,'Fren kullanımı', '%' + brake)
   if (eligible && times.length && !save(key,times)) line(box,'Ara süreler kaydedilemedi.')
 }
 function performanceSummary(mode) {
@@ -477,8 +452,8 @@ function performanceSummary(mode) {
     const goal=mission(index).title
     if (won) {
       const result=complete(book,index,t.season,r,run.stats)
-      line(box,goal,result.passed?'✓ Tamamlandı':'Tekrar dene')
-      for(const badge of result.unlocks) line(box,'Başarım',badge).className='honor'
+      line(box,goal,result.passed?'✓ Tamamlandı':'Tamamlanmadı')
+      for(const badge of result.unlocks) line(box,'Ödül',badge).className='honor'
       if(!save('career1',book)) line(box,'Kariyer kaydedilemedi')
     } else line(box,'Görev',goal)
   }
@@ -491,14 +466,13 @@ function performanceSummary(mode) {
   if (won && award !== 'Altın') {
     const limits = targets(index, t.season)
     const i = limits.findLastIndex((limit) => r.time > limit)
-    if (i >= 0) line(box, medals[i] + ' için', gap(limits[i] - r.time))
+    if (i >= 0) line(box, medals[i] + ' farkı', gap(r.time - limits[i]))
   }
   const { speed, air, jump } = run.stats
-  const num = (n) => n.toFixed(1).replace('.', ',')
-  if (r.shortcuts) line(box, 'Geçilen kestirme', r.shortcuts)
-  line(box, 'En yüksek hız', num(speed) + ' km/sa')
-  line(box, 'Havada geçen süre', num(air) + ' sn')
-  line(box, 'En uzun sıçrama', num(jump) + ' m')
+  if (r.shortcuts) line(box, 'Kestirmeler', r.shortcuts)
+  line(box, 'En yüksek hız', metricText(speed) + ' km/sa')
+  line(box, 'Havada kalma süresi', metricText(air) + ' sn')
+  line(box, 'En uzun atlayış', metricText(jump) + ' m')
 }
 function start() {
   endFreeRide()
@@ -538,35 +512,31 @@ function result(mode) {
   set(mode)
   $('#summary').textContent = routes[index][0].toLocaleUpperCase('tr')
   $('#result h2').textContent = {
-    pause: 'Mola',
-    lost: r.missedJump ? 'Sıçrama kısa kaldı' : r.dir < 0 ? 'Sol kenardan taştın' : 'Sağ kenardan taştın',
+    pause: 'Duraklatıldı',
+    lost: r.missedJump ? 'Atlayış başarısız' : 'Sürüş sona erdi',
     won: 'Etap tamamlandı',
   }[mode]
   $('#pauseSettings').hidden = mode !== 'pause'
-  $('#runKit').textContent = recordSetup(run) + ' gidon · ' + seasonName(t.season)
+  $('#runKit').textContent = recordSetup(run) + ' gidon · ' + conditionsLabel(t.season)
   $('#result p').textContent =
-    Math.floor(r.s) +
-    ' m  ·  ' +
+    metres(Math.floor(r.s)) + '  ·  ' +
     (mode === 'won' ? duration(r.time) : clock(r.time)) +
-    (index === 3 ? '  ·  Rekor ' + best + ' m' : '')
+    (index === 3 && best ? '  ·  Rekor ' + metres(best) : '')
   if (index !== 3 && mode !== 'pause') {
     const key = 'distance' + index
     const distance = Math.max(read(key, 0), Math.floor(r.s))
     save(key, distance)
-    if (mode === 'lost') $('#result p').append(document.createElement('br'), 'En iyi: ' + distance + ' m')
-  }
-  if (index === 3 && !r.controlled && mode === 'lost') {
-    $('#result p').append(document.createElement('br'), 'Rekor için sürüşte en az bir kez yön ver.')
+    if (mode === 'lost') $('#result p').append(document.createElement('br'), 'En iyi mesafe · ' + metres(distance))
   }
   performanceSummary(mode)
   showAnalysis(mode)
   $('#again').textContent =
-    mode === 'pause' ? 'Devam et' : mode === 'won' && index !== finalStage ? 'Sonraki etap' : 'Tekrar sür'
+    mode === 'pause' ? 'Devam et' : mode === 'won' && index !== finalStage ? 'Sonraki etap' : 'Yeniden dene'
   reel = mode==='pause' ? null : tape.summary(mode==='won')
   $('#highlights').hidden = !reel || reel.length<2
   $('#clips').hidden = !tape.ready
   $('#jump').hidden = !tape.jump
-  $('#watch').textContent = r.time + r.fall < 4.95 ? '▶ Sürüşü izle' : '▶ Son 5 saniye'
+  $('#watch').textContent = r.time + r.fall < 4.95 ? '▶ Tekrarı izle' : '▶ Son 5 saniye'
   modal('result')
   $('#again').focus({preventScroll:true})
 }
@@ -627,7 +597,7 @@ on('#career', () => {
     $('#continueTour').textContent = (finished ? 'Devam et · ' : 'Başla · ') + routes[next][0]
     $('#continueTour').onclick = () => { career=true; choose(next); start() }
   }
-  badges.forEach((label,j)=>line(achievements,earned[j]?'✓':'○',label))
+  badges.forEach(({goal,name},j)=>line(achievements,earned[j]?'✓':'○',goal+' · '+name))
   stages.forEach((id,j)=>{
     const entry=book[id], locked=j>0 && !book[stages[j-1]]
     const b=document.createElement('button')
@@ -635,7 +605,7 @@ on('#career', () => {
     if (locked) b.title = routes[stages[j-1]][0] + ' etabını bitir'
     if (id === next) b.className='nextMission'
     const title=document.createElement('strong'), task=document.createElement('small')
-    title.textContent=pad(j+1)+'  '+routes[id][0]+'  ·  '+(locked?'Kilitli':entry?.medal || (entry?'Bitti':'Başla'))
+    title.textContent=pad(j+1)+'  '+routes[id][0]+'  ·  '+(locked?'Kilitli':entry?.medal || (entry?'Tamamlandı':'Başla'))
     task.textContent=(entry?.done?'✓ ':'○ ')+mission(id).title
     b.append(title,task)
     b.onclick=()=>{ career=true; choose(id); start() }
@@ -652,7 +622,7 @@ on('#browse', () => atlas.open(index))
 let fromPause = false, fromSettings = false
 function settings(paused) {
   fromPause = paused
-  $('#settingsDone').textContent = paused ? 'Molaya dön' : 'Bitti'
+  $('#settingsDone').textContent = paused ? 'Geri dön' : 'Tamam'
   modal('prefs')
   $('#quality').focus({preventScroll:true})
 }
@@ -665,7 +635,7 @@ on('#workshop', () => {
 })
 function instructions(nested) {
   fromSettings = nested
-  $('#got').textContent = nested ? 'Ayarlara dön' : 'Anladım'
+  $('#got').textContent = nested ? 'Ayarlara dön' : 'Tamam'
   $('#got').onclick = () => nested ? settings(fromPause) : panel.close()
   modal('instructions')
   $('#got').focus({preventScroll:true})
@@ -686,6 +656,9 @@ on('#audio', () => {
   speaker()
 })
 $('#expand').hidden = !document.fullscreenEnabled
+document.addEventListener('fullscreenchange', () => {
+  $('#expand').title = document.fullscreenElement ? 'Tam ekrandan çık' : 'Tam ekran'
+})
 on('#expand', () => {
   ;(document.fullscreenElement
     ? document.exitFullscreen()
@@ -897,10 +870,11 @@ function frame(now) {
     }
     showTiming()
     if (index === 3 && r.controlled && Math.floor(r.s) > best) save('best', (best = Math.floor(r.s)))
-    updateLabel(speedLabel, String(r.s >= t.end ? 0 : Math.round(r.v * 3.6)))
+    updateLabel(speedLabel, String(r.s >= t.end ? 0 : Math.floor(r.v * 3.6)))
     updateLabel(
       distanceLabel,
-      Math.floor(r.s) + (index === 3 ? ' m · Rekor ' + best + ' m' : ' / ' + t.end + ' m'),
+      index === 3 ? metres(Math.floor(r.s)) + (best ? ' · Rekor ' + metres(best) : '')
+        : whole(Math.floor(r.s)) + ' / ' + metres(t.end),
     )
     if (index !== 3) progress.style.transform = 'scaleX(' + Math.min(1, r.s / t.end) + ')'
     showSign(guidance(t,r,pedal))
@@ -939,7 +913,7 @@ function frame(now) {
   if (dirty) {
     if (film) {
       $('#seek').value = film.at
-      $('#elapsed').textContent = film.at.toFixed(2) + ' / ' + film.duration.toFixed(2) + ' sn'
+      $('#elapsed').textContent = decimal(film.at,2) + ' / ' + decimal(film.duration,2) + ' sn'
       if (film.chapter!==activeChapter) updateChapter()
       view.draw(film.sample(film.at), prefs, filmStep, film.chapter?.scene ?? film)
     } else view.draw(r, prefs, dt, null, state === 'ride' ? rival : null, fly)

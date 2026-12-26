@@ -1,8 +1,9 @@
 import { setup, handlebars, barIndex, bikes, modelIndex, parts, finishes } from './kit.js'
 import { showroom } from './showroom.js?v=52'
+import { badges } from './career.js'
 
-const extras = ['Kadro koruması','Geniş lastik','Gidon desteği']
-const requirements = ['İlk etabı bitir','3 farklı etapta madalya al','11 görevi tamamla']
+const extras = badges.map(b => b.name)
+const requirements = badges.map(b => b.requirement)
 const factory = ['#ce4b19','#181819','#d7953b','#936e4a','#172027']
 const icon = path => '<svg aria-hidden="true" viewBox="0 0 24 24">'+path+'</svg>'
 const lock = icon('<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2"/>')
@@ -33,7 +34,7 @@ export function garage(kit, unlocked, quality, change) {
   let selected=0, closeup=false
   const rows=[], upgrades=[], models=[]
   const hint=el('kitHint'), status=el('kitStatus')
-  status.textContent='Seçimler otomatik kaydedilir.'
+  status.textContent='Otomatik kayıt'
   function focus(i, zoom) {
     selected=i
     closeup=zoom
@@ -47,7 +48,7 @@ export function garage(kit, unlocked, quality, change) {
     if (tempView) studio.focus(closeup ? selected : -1)
     tempView=false
     studio.paint(kit)
-    hint.textContent='Önizlemek için üzerine gel, seçmek için tıkla.'
+    hint.textContent=''
   }
   function option(button,i,value,locked,name) {
     const label=i<5?parts[i]+' · '+name:extras[i-5]
@@ -83,7 +84,7 @@ export function garage(kit, unlocked, quality, change) {
     const chart=el('handling')
     chart.replaceChildren()
     const ratings=[['Hızlanma',1/bike.mass],['Çeviklik',bike.agility],
-      ['Hızda denge',bike.stability],['Darbe emilimi',1/bike.impact]]
+      ['Yüksek hız dengesi',bike.stability],['Darbe emilimi',1/bike.impact]]
     for (const [label, value] of ratings) {
       const item=document.createElement('span')
       const level=Math.min(100, Math.round(65 + (value-1)*98))
@@ -124,9 +125,9 @@ export function garage(kit, unlocked, quality, change) {
     kit.splice(0,kit.length,...initial)
     focus(0,false)
     refresh()
-    status.textContent=change()?'İlk seçimlere dönüldü':'Kaydedilemedi'
+    status.textContent=change()?'Değişiklikler geri alındı':'Kaydedilemedi'
   }
-  undo.title='Atölyeyi açtığından beri yaptığın değişiklikleri geri al'
+  undo.title='Tüm değişiklikleri geri al'
   el('kitDone').onclick=()=>el('panel').close()
   el('barTypes').replaceChildren()
   const profiles = ['M2 8L8 10Q10 12 12 12T16 10L22 8','M2 11H22','M2 5H6L10 15H14L18 5H22','M7 18H4Q1 18 2 13L4 7Q5 5 8 5H16Q19 5 20 7L22 13Q23 18 20 18H17']

@@ -45,14 +45,14 @@ const shortcut = icon(
 )
 const bend = path('M12 42V27Q12 15 24 15H41M31 5L41 15 31 25')
 const signs = {
-  slowL: [icon(mirror(bend),'#ff956d'), 'Sol viraj · Yavaşla'],
-  slowR: [icon(bend,'#ff956d'), 'Sağ viraj · Yavaşla'],
-  bendL: [icon(mirror(bend)), 'Sol viraj · Dönüş noktasına kalan mesafe'],
-  bendR: [icon(bend), 'Sağ viraj · Dönüş noktasına kalan mesafe'],
-  soil1: [gravel,'Çakıl · Virajdan önce yavaşla'],
-  soil2: [icon(path('M6 17Q14 9 22 17T42 17M6 28Q14 20 22 28T42 28M6 39Q14 31 22 39T42 39'),'#da9854'),'Çamur · Hız kaybı'],
-  soil3: [icon(path('M5 38L12 21 26 17 39 27 43 38ZM24 10L29 3 39 11 33 16Z')),'Gevşek kaya · Gidonu sabit tut'],
-  soil4: [icon(path('M24 4Q11 20 11 29A13 13 0 0 0 37 29Q37 20 24 4Z'),cyan),'Islak taş · Sert fren yapma'],
+  slowL: [icon(mirror(bend),'#ff956d'), 'Sol viraj · Yavaşlama'],
+  slowR: [icon(bend,'#ff956d'), 'Sağ viraj · Yavaşlama'],
+  bendL: [icon(mirror(bend)), 'Sol viraj'],
+  bendR: [icon(bend), 'Sağ viraj'],
+  soil1: [gravel,'Çakıl'],
+  soil2: [icon(path('M6 17Q14 9 22 17T42 17M6 28Q14 20 22 28T42 28M6 39Q14 31 22 39T42 39'),'#da9854'),'Çamur'],
+  soil3: [icon(path('M5 38L12 21 26 17 39 27 43 38ZM24 10L29 3 39 11 33 16Z')),'Gevşek kaya'],
+  soil4: [icon(path('M24 4Q11 20 11 29A13 13 0 0 0 37 29Q37 20 24 4Z'),cyan),'Islak taş'],
   leaves: [leaf, 'Islak yapraklar'],
   narrow: [narrow, 'Dar geçit'],
   ice: [ice, 'Buzlu zemin'],
@@ -61,17 +61,17 @@ const signs = {
   right: [icon(edge, 'white'), 'Sol kenar · Sağa dön'],
   gustR: [icon(wind, cyan), 'Sağa esen yan rüzgâr'],
   gustL: [icon(mirror(wind), cyan), 'Sola esen yan rüzgâr'],
-  turn: [key('A') + icon(mirror(arrow)), 'Kısa dokunuşlarla sola dön'],
+  turn: [key('A') + icon(mirror(arrow)), 'Sola dön'],
   pedal: [crank + key('W') + key('↑'), 'Pedal çevir'],
   done: [icon(path('M6 24L18 36 42 10'), mint), 'Kestirme tamamlandı'],
   impact: [
     icon(path('M5 25H43M24 7V25M13 14L24 25 35 14M9 39L15 33M24 42V34M39 39L33 33'), '#ff785c'),
-    'Sert iniş · Dengeyi topla',
+    'Sert iniş · Dengeni koru',
   ],
-  lift: [key('J') + icon(up, cyan), 'Burnu kaldır'],
-  lower: [key('L') + icon('<g transform="rotate(180 24 24)">' + up + '</g>', cyan), 'Burnu indir'],
-  manual: [icon(bike, mint), 'Manual'],
-  charge: [key('K') + icon(up, mint), 'Sıçramak için K tuşunu bırak'],
+  lift: [key('J') + icon(up, cyan), 'Ön tekeri kaldır'],
+  lower: [key('L') + icon('<g transform="rotate(180 24 24)">' + up + '</g>', cyan), 'Ön tekeri indir'],
+  manual: [icon(bike, mint), 'Ön teker havada'],
+  charge: [key('K') + icon(up, mint), 'Atlamak için K tuşunu bırak'],
   speed: [jump + icon(path('M12 37L24 25 36 37M12 22L24 10 36 22'), '#ff785c'), 'Atlayış · Hızlan'],
   hold: [jump + icon(up, mint), 'Atlayış · Çizgini koru'],
 }
@@ -125,7 +125,7 @@ export function trailSigns(el, legend) {
     else if (distance && distance.textContent!==amount) distance.textContent = amount
     if (secondary && secondary.textContent!==remaining) secondary.textContent = remaining
     const label = [title,amount,following && (next>0 ? 'sonra sağ' : 'sonra sol'),
-      target!=null && 'Önerilen hız yaklaşık '+target+' km/sa',
+      target!=null && 'Önerilen hız '+target+' km/sa',
       surface && signs[surface][1],remaining].filter(Boolean).join(', ')
     if (el.getAttribute('aria-label')!==label) el.setAttribute('aria-label',label)
   }

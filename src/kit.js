@@ -1,6 +1,6 @@
 export const parts = ['Kadro','Lastik','Amortisör','Eldiven','Gidon']
 export const finishes = [
-  ['Fabrika',null], ['Kutup',0xd8ebef], ['Nar',0xd53925], ['Petrol',0x087e83],
+  ['Orijinal',null], ['Kutup',0xd8ebef], ['Nar',0xd53925], ['Petrol',0x087e83],
   ['Kehribar',0xf3aa30], ['Kobalt',0x335ad8], ['Titanyum',0x90969e]
 ]
 export function painter(...materials) {
